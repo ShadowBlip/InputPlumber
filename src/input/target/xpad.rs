@@ -30,24 +30,26 @@ pub struct XBoxController {
     axis_map: HashMap<AbsoluteAxisCode, AbsInfo>,
     queued_events: Vec<ScheduledNativeEvent>,
     capabilities: Vec<Capability>,
+    dpad_to_buttons: bool,
 }
 
 impl XBoxController {
-    pub fn new(model: &str) -> Result<Self, Box<dyn Error>> {
-        let axis_map = XBoxController::get_abs_info();
-        let device = XBoxController::create_virtual_device(&axis_map, model)?;
+    pub fn new(model: &str, dpad_to_buttons: bool) -> Result<Self, Box<dyn Error>> {
+        let axis_map = XBoxController::get_abs_info(dpad_to_buttons);
+        let device = XBoxController::create_virtual_device(&axis_map, model, dpad_to_buttons)?;
         let capabilities = get_model_capabilties(model);
         Ok(Self {
             device,
             axis_map,
             queued_events: Vec::new(),
             capabilities,
+            dpad_to_buttons,
         })
     }
 
     /// Return a hashmap of ABS information for this virtual device. This information
     /// is used to denormalize input event values.
-    fn get_abs_info() -> HashMap<AbsoluteAxisCode, AbsInfo> {
+    fn get_abs_info(dpad_to_buttons: bool) -> HashMap<AbsoluteAxisCode, AbsInfo> {
         let mut axes_info = HashMap::new();
 
         let joystick_setup = AbsInfo::new(0, -32768, 32767, 16, 128, 1);
@@ -60,9 +62,11 @@ impl XBoxController {
         axes_info.insert(AbsoluteAxisCode::ABS_Z, triggers_setup);
         axes_info.insert(AbsoluteAxisCode::ABS_RZ, triggers_setup);
 
-        let dpad_setup = AbsInfo::new(0, -1, 1, 0, 0, 1);
-        axes_info.insert(AbsoluteAxisCode::ABS_HAT0X, dpad_setup);
-        axes_info.insert(AbsoluteAxisCode::ABS_HAT0Y, dpad_setup);
+        if !dpad_to_buttons {
+            let dpad_setup = AbsInfo::new(0, -1, 1, 0, 0, 1);
+            axes_info.insert(AbsoluteAxisCode::ABS_HAT0X, dpad_setup);
+            axes_info.insert(AbsoluteAxisCode::ABS_HAT0Y, dpad_setup);
+        }
 
         axes_info
     }
@@ -71,6 +75,7 @@ impl XBoxController {
     fn create_virtual_device(
         axis_map: &HashMap<AbsoluteAxisCode, AbsInfo>,
         model: &str,
+        dpad_to_buttons: bool,
     ) -> Result<VirtualDevice, Box<dyn Error>> {
         // Setup Key inputs
         let mut keys = AttributeSet::<KeyCode>::new();
@@ -89,6 +94,12 @@ impl XBoxController {
         keys.insert(KeyCode::BTN_TRIGGER_HAPPY2);
         keys.insert(KeyCode::BTN_TRIGGER_HAPPY3);
         keys.insert(KeyCode::BTN_TRIGGER_HAPPY4);
+        if dpad_to_buttons {
+            keys.insert(KeyCode::BTN_DPAD_UP);
+            keys.insert(KeyCode::BTN_DPAD_DOWN);
+            keys.insert(KeyCode::BTN_DPAD_RIGHT);
+            keys.insert(KeyCode::BTN_DPAD_LEFT);
+        }
 
         // Identify to the kernel as an Xbox One Elite
         let (id, name) = match model {
@@ -128,11 +139,16 @@ impl XBoxController {
         };
         let abs_z = UinputAbsSetup::new(AbsoluteAxisCode::ABS_Z, *triggers_setup);
         let abs_rz = UinputAbsSetup::new(AbsoluteAxisCode::ABS_RZ, *triggers_setup);
-        let Some(dpad_setup) = axis_map.get(&AbsoluteAxisCode::ABS_HAT0X) else {
-            return Err("No axis information for ABS_HAT0X".to_string().into());
+        let (abs_hat0x, abs_hat0y) = if !dpad_to_buttons {
+            let Some(dpad_setup) = axis_map.get(&AbsoluteAxisCode::ABS_HAT0X) else {
+                return Err("No axis information for ABS_HAT0X".to_string().into());
+            };
+            let abs_hat0x = UinputAbsSetup::new(AbsoluteAxisCode::ABS_HAT0X, *dpad_setup);
+            let abs_hat0y = UinputAbsSetup::new(AbsoluteAxisCode::ABS_HAT0Y, *dpad_setup);
+            (Some(abs_hat0x), Some(abs_hat0y))
+        } else {
+            (None, None)
         };
-        let abs_hat0x = UinputAbsSetup::new(AbsoluteAxisCode::ABS_HAT0X, *dpad_setup);
-        let abs_hat0y = UinputAbsSetup::new(AbsoluteAxisCode::ABS_HAT0Y, *dpad_setup);
 
         // Setup Force Feedback
         let mut ff = AttributeSet::<FFEffectCode>::new();
@@ -144,7 +160,7 @@ impl XBoxController {
         ff.insert(FFEffectCode::FF_GAIN);
 
         // Build the device
-        let device = VirtualDeviceBuilder::new()?
+        let mut builder = VirtualDeviceBuilder::new()?
             .name(name)
             .input_id(id)
             .with_keys(&keys)?
@@ -153,12 +169,13 @@ impl XBoxController {
             .with_absolute_axis(&abs_rx)?
             .with_absolute_axis(&abs_ry)?
             .with_absolute_axis(&abs_z)?
-            .with_absolute_axis(&abs_rz)?
-            .with_absolute_axis(&abs_hat0x)?
-            .with_absolute_axis(&abs_hat0y)?
-            .with_ff(&ff)?
-            .with_ff_effects_max(16)
-            .build()?;
+            .with_absolute_axis(&abs_rz)?;
+        if let (Some(abs_hat0x), Some(abs_hat0y)) = (abs_hat0x, abs_hat0y) {
+            builder = builder
+                .with_absolute_axis(&abs_hat0x)?
+                .with_absolute_axis(&abs_hat0y)?;
+        }
+        let device = builder.with_ff(&ff)?.with_ff_effects_max(16).build()?;
 
         // Set the device to do non-blocking reads
         // TODO: use epoll to wake up when data is available
@@ -171,7 +188,7 @@ impl XBoxController {
 
     /// Translate the given native event into an evdev event
     fn translate_event(&self, event: NativeEvent) -> Vec<InputEvent> {
-        EvdevEvent::from_native_event(event, self.axis_map.clone())
+        EvdevEvent::from_native_event(event, self.axis_map.clone(), self.dpad_to_buttons)
             .into_iter()
             .map(|event| event.as_input_event())
             .collect()

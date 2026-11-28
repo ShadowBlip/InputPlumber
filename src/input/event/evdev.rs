@@ -525,12 +525,13 @@ impl EvdevEvent {
     pub fn from_native_event(
         event: NativeEvent,
         axis_map: HashMap<AbsoluteAxisCode, AbsInfo>,
+        dpad_to_buttons: bool,
     ) -> Vec<Self> {
         // Native events can be translated into one or more evdev events
         let mut events = Vec::new();
 
         // Determine the event type to use based on the capability
-        let event_type = event_type_from_capability(event.as_capability());
+        let event_type = event_type_from_capability(event.as_capability(), dpad_to_buttons);
 
         // If an event type cannot be determined, return an empty event
         let Some(event_type) = event_type else {
@@ -540,7 +541,7 @@ impl EvdevEvent {
 
         // Determine the event code(s) based on capability. Axis events can
         // translate to multiple events.
-        let codes = event_codes_from_capability(event.as_capability());
+        let codes = event_codes_from_capability(event.as_capability(), dpad_to_buttons);
 
         // Process each event code
         for code in codes {
@@ -575,7 +576,7 @@ impl EvdevEvent {
 }
 
 /// Returns the event type responsible for handling the given input capability.
-fn event_type_from_capability(capability: Capability) -> Option<EventType> {
+fn event_type_from_capability(capability: Capability, dpad_to_buttons: bool) -> Option<EventType> {
     match capability {
         Capability::Sync => Some(EventType::SYNCHRONIZATION),
         Capability::Keyboard(_) => Some(EventType::KEY),
@@ -586,10 +587,34 @@ fn event_type_from_capability(capability: Capability) -> Option<EventType> {
         },
         Capability::Gamepad(gamepad) => match gamepad {
             Gamepad::Button(button) => match button {
-                GamepadButton::DPadUp => Some(EventType::ABSOLUTE),
-                GamepadButton::DPadDown => Some(EventType::ABSOLUTE),
-                GamepadButton::DPadLeft => Some(EventType::ABSOLUTE),
-                GamepadButton::DPadRight => Some(EventType::ABSOLUTE),
+                GamepadButton::DPadUp => {
+                    if dpad_to_buttons {
+                        Some(EventType::KEY)
+                    } else {
+                        Some(EventType::ABSOLUTE)
+                    }
+                }
+                GamepadButton::DPadDown => {
+                    if dpad_to_buttons {
+                        Some(EventType::KEY)
+                    } else {
+                        Some(EventType::ABSOLUTE)
+                    }
+                }
+                GamepadButton::DPadLeft => {
+                    if dpad_to_buttons {
+                        Some(EventType::KEY)
+                    } else {
+                        Some(EventType::ABSOLUTE)
+                    }
+                }
+                GamepadButton::DPadRight => {
+                    if dpad_to_buttons {
+                        Some(EventType::KEY)
+                    } else {
+                        Some(EventType::ABSOLUTE)
+                    }
+                }
                 _ => Some(EventType::KEY),
             },
             Gamepad::Axis(_) => Some(EventType::ABSOLUTE),
@@ -623,7 +648,7 @@ fn axis_direction_from_capability(capability: Capability) -> AxisDirection {
 
 /// Returns a list of event codes responsible for handling the given input capability.
 /// This is typically used to translate a [NativeEvent] into an [EvdevEvent].
-fn event_codes_from_capability(capability: Capability) -> Vec<u16> {
+fn event_codes_from_capability(capability: Capability, dpad_to_buttons: bool) -> Vec<u16> {
     match capability {
         Capability::None => vec![],
         Capability::NotImplemented => vec![],
@@ -631,10 +656,34 @@ fn event_codes_from_capability(capability: Capability) -> Vec<u16> {
         Capability::DBus(_) => vec![],
         Capability::Gamepad(gamepad) => match gamepad {
             Gamepad::Button(btn) => match btn {
-                GamepadButton::DPadDown => vec![AbsoluteAxisCode::ABS_HAT0Y.0],
-                GamepadButton::DPadLeft => vec![AbsoluteAxisCode::ABS_HAT0X.0],
-                GamepadButton::DPadRight => vec![AbsoluteAxisCode::ABS_HAT0X.0],
-                GamepadButton::DPadUp => vec![AbsoluteAxisCode::ABS_HAT0Y.0],
+                GamepadButton::DPadDown => {
+                    if dpad_to_buttons {
+                        vec![KeyCode::BTN_DPAD_DOWN.0]
+                    } else {
+                        vec![AbsoluteAxisCode::ABS_HAT0Y.0]
+                    }
+                }
+                GamepadButton::DPadLeft => {
+                    if dpad_to_buttons {
+                        vec![KeyCode::BTN_DPAD_LEFT.0]
+                    } else {
+                        vec![AbsoluteAxisCode::ABS_HAT0X.0]
+                    }
+                }
+                GamepadButton::DPadRight => {
+                    if dpad_to_buttons {
+                        vec![KeyCode::BTN_DPAD_RIGHT.0]
+                    } else {
+                        vec![AbsoluteAxisCode::ABS_HAT0X.0]
+                    }
+                }
+                GamepadButton::DPadUp => {
+                    if dpad_to_buttons {
+                        vec![KeyCode::BTN_DPAD_UP.0]
+                    } else {
+                        vec![AbsoluteAxisCode::ABS_HAT0Y.0]
+                    }
+                }
                 GamepadButton::East => vec![KeyCode::BTN_EAST.0],
                 GamepadButton::Guide => vec![KeyCode::BTN_MODE.0],
                 GamepadButton::Keyboard => vec![],
