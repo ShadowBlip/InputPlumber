@@ -923,6 +923,11 @@ impl TargetInputDevice for SteamDeckDevice {
         Ok(())
     }
 
+    /// The Deck target generates a single vhci device identified by its serial.
+    fn vhci_device_serials(&self) -> Vec<String> {
+        vec![self.serial_number.clone()]
+    }
+
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
         Ok(vec![
             Capability::Accelerometer(Source::Center),
