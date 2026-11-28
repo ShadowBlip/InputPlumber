@@ -408,7 +408,10 @@ impl CompositeDevice {
                     }
                     CompositeCommand::SetTargetDevices(target_types) => {
                         let persistent_id = self.get_persistent_id().await;
-                        if let Err(e) = self.targets.set_devices(target_types, &persistent_id).await
+                        if let Err(e) = self
+                            .targets
+                            .set_devices(target_types, &persistent_id, self.dpad_to_buttons())
+                            .await
                         {
                             log::error!("Failed to set target devices: {e}");
                         }
@@ -417,8 +420,10 @@ impl CompositeDevice {
                         self.targets.finish_target_creation(paths);
                         if let Some(target_types) = self.targets.take_pending_set_devices() {
                             let persistent_id = self.get_persistent_id().await;
-                            if let Err(e) =
-                                self.targets.set_devices(target_types, &persistent_id).await
+                            if let Err(e) = self
+                                .targets
+                                .set_devices(target_types, &persistent_id, self.dpad_to_buttons())
+                                .await
                             {
                                 log::error!("Failed to set target devices: {e}");
                             }
@@ -430,8 +435,10 @@ impl CompositeDevice {
                         }
                         if let Some(target_types) = self.targets.take_pending_set_devices() {
                             let persistent_id = self.get_persistent_id().await;
-                            if let Err(e) =
-                                self.targets.set_devices(target_types, &persistent_id).await
+                            if let Err(e) = self
+                                .targets
+                                .set_devices(target_types, &persistent_id, self.dpad_to_buttons())
+                                .await
                             {
                                 log::error!("Failed to set target devices: {e}");
                             }
@@ -577,7 +584,9 @@ impl CompositeDevice {
                             self.dbus.path()
                         );
                         let persistent_id = self.get_persistent_id().await;
-                        self.targets.handle_resume(&persistent_id).await;
+                        self.targets
+                            .handle_resume(&persistent_id, self.dpad_to_buttons())
+                            .await;
                         if let Err(e) = sender.send(()).await {
                             log::error!("Failed to send resume response: {e:?}");
                         }
@@ -2209,6 +2218,16 @@ impl CompositeDevice {
                 log::error!("Failed to send source devices changed signal: {e:?}");
             }
         });
+    }
+
+    /// Returns whether the emulated Xpad DPad should be exposed as
+    /// BTN_DPAD_* buttons instead of hat axes (see the dpad_to_buttons option).
+    fn dpad_to_buttons(&self) -> bool {
+        self.config
+            .options
+            .as_ref()
+            .and_then(|o| o.dpad_to_buttons)
+            .unwrap_or(false)
     }
 
     /// Returns a unique id that can be used to persistently identify the device
