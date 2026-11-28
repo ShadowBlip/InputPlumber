@@ -362,6 +362,14 @@ pub trait TargetInputDevice {
         Ok(vec![])
     }
 
+    /// Returns the serials of any vhci (virtual USB host controller) devices
+    /// that this target generates. The input manager uses these to deny the
+    /// generated devices as source devices, avoiding a feedback loop, while
+    /// still allowing external vhci devices (e.g. USB/IP) to be managed.
+    fn vhci_device_serials(&self) -> Vec<String> {
+        vec![]
+    }
+
     /// Returns scheduled events that should be written later. This function will
     /// be called every poll iteration by the [TargetDriver] and schedule the
     /// events to be written at the specified time.
@@ -488,6 +496,14 @@ impl<T: TargetInputDevice + TargetOutputDevice + Send + 'static> TargetDriver<T>
     /// Returns a transmitter channel that can be used to send events to this device
     pub fn client(&self) -> TargetDeviceClient {
         self.tx.clone().into()
+    }
+
+    /// Returns the serials of any vhci devices the wrapped device generates.
+    pub fn vhci_device_serials(&self) -> Vec<String> {
+        match self.implementation.lock() {
+            Ok(implementation) => implementation.vhci_device_serials(),
+            Err(_) => vec![],
+        }
     }
 
     /// Run the target device, consuming the device.
@@ -991,6 +1007,15 @@ impl TargetDevice {
             TargetDevice::Touchscreen(device) => Some(device.client()),
             TargetDevice::XBoxController(device) => Some(device.client()),
             TargetDevice::UnifiedGamepad(device) => Some(device.client()),
+        }
+    }
+
+    /// Returns the serials of any vhci devices this target generates. Only
+    /// vhci-based targets (e.g. the Steam Deck) return a non-empty list.
+    pub fn vhci_device_serials(&self) -> Vec<String> {
+        match self {
+            TargetDevice::SteamDeck(device) => device.vhci_device_serials(),
+            _ => vec![],
         }
     }
 
