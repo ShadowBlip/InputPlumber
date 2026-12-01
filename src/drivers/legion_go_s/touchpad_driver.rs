@@ -3,11 +3,12 @@ use std::{error::Error, ffi::CString};
 use hidapi::HidDevice;
 use packed_struct::PackedStruct;
 
+use crate::udev::device::UdevDevice;
+
 use super::{
-    event::{
-        AxisEvent, BinaryInput, ButtonEvent, Event, TouchAxisInput, TriggerEvent, TriggerInput,
-    },
+    event::{AxisEvent, BinaryInput, ButtonEvent, Event, TriggerEvent, TriggerInput},
     hid_report::TouchpadDataReport,
+    touchpad::{translate_absolute, TouchpadSource},
     PAD_FORCE_NORMAL, PIDS, TOUCHPAD_TIMEOUT, TOUCH_PACKET_SIZE, TOUCH_REPORT_ID, TP_IID, VID,
 };
 
@@ -18,10 +19,13 @@ pub struct TouchpadDriver {
     touchpad_state: Option<TouchpadDataReport>,
 
     filtered_events: Vec<Event>,
+    /// Suppress the native report when the gamepad owns touchpad input.
+    enabled: bool,
 }
 
 impl TouchpadDriver {
-    pub fn new(path: String) -> Result<Self, Box<dyn Error + Send + Sync>> {
+    pub fn new(device_info: UdevDevice) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let path = device_info.devnode();
         let fmtpath = path.clone();
         let path = CString::new(path)?;
         let api = hidapi::HidApi::new()?;
@@ -34,16 +38,22 @@ impl TouchpadDriver {
         {
             return Err(format!("Device '{fmtpath}' is not a Legion Go S Controller").into());
         }
+        let source = TouchpadSource::detect(&device_info).unwrap_or_default();
         Ok(Self {
             device,
             touchpad_state: None,
             filtered_events: vec![],
+            enabled: source == TouchpadSource::Native,
         })
     }
 
     /// Poll the device and read input reports
     pub fn update_filtered_events(&mut self, events: Vec<Event>) {
         self.filtered_events = events;
+    }
+
+    pub fn touchpad_enabled(&self) -> bool {
+        self.enabled
     }
 
     fn is_filtered(&self, event: &Event) -> bool {
@@ -63,7 +73,7 @@ impl TouchpadDriver {
         let bytes_read = self.device.read_timeout(&mut buf[..], TOUCHPAD_TIMEOUT)?;
         let report_id = buf[0];
 
-        if bytes_read == TOUCH_PACKET_SIZE && report_id == TOUCH_REPORT_ID {
+        if self.enabled && bytes_read == TOUCH_PACKET_SIZE && report_id == TOUCH_REPORT_ID {
             events = match self.handle_touch_report(buf) {
                 Ok(events) => events,
                 Err(e) => {
@@ -116,10 +126,14 @@ impl TouchpadDriver {
             return events;
         };
 
-        // Translate state changes into events if they have changed
-        let Some(old_state) = old_state else {
-            return events;
-        };
+        // A first report may already contain a touch or click.
+        let old_state = old_state.unwrap_or(TouchpadDataReport {
+            tip_switch: false,
+            touch_x: 0,
+            touch_y: 0,
+            pressed: false,
+            ..state
+        });
 
         // Binary events
         if state.pressed != old_state.pressed {
@@ -140,20 +154,8 @@ impl TouchpadDriver {
             );
         }
 
-        // Axis events
-        if state.touch_x != old_state.touch_x
-            || state.touch_y != old_state.touch_y
-            || state.tip_switch != old_state.tip_switch
-        {
-            self.emit(
-                &mut events,
-                Event::Axis(AxisEvent::Touchpad(TouchAxisInput {
-                    index: 0,
-                    is_touching: state.tip_switch,
-                    x: state.touch_x,
-                    y: state.touch_y,
-                })),
-            );
+        if let Some(input) = translate_absolute(&state, &old_state) {
+            self.emit(&mut events, Event::Axis(AxisEvent::Touchpad(input)));
         }
         events
     }

@@ -3,6 +3,7 @@ use std::f64::consts::PI;
 pub mod event;
 pub mod hid_report;
 pub mod imu_driver;
+mod touchpad;
 pub mod touchpad_driver;
 pub mod xinput_driver;
 

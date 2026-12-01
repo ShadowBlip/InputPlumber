@@ -42,7 +42,7 @@ impl LegionGoSXInputController {
     /// Create a new Legion controller source device with the given udev
     /// device information
     pub fn new(device_info: UdevDevice) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let driver = XInputDriver::new(device_info.devnode())?;
+        let driver = XInputDriver::new(device_info)?;
         Ok(Self {
             driver,
             ff_evdev_effects: HashMap::new(),
@@ -212,7 +212,13 @@ impl SourceInputDevice for LegionGoSXInputController {
     }
 
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
-        Ok(CAPABILITIES.into())
+        Ok(CAPABILITIES
+            .iter()
+            .filter(|cap| {
+                self.driver.touchpad_enabled() || !super::touchpad::CAPABILITIES.contains(cap)
+            })
+            .cloned()
+            .collect())
     }
 }
 

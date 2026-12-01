@@ -20,7 +20,7 @@ impl LegionGoSTouchpadController {
     /// Create a new Legion controller source device with the given udev
     /// device information
     pub fn new(device_info: UdevDevice) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let driver = TouchpadDriver::new(device_info.devnode())?;
+        let driver = TouchpadDriver::new(device_info)?;
         Ok(Self { driver })
     }
 }
@@ -44,7 +44,11 @@ impl SourceInputDevice for LegionGoSTouchpadController {
     }
 
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
-        Ok(CAPABILITIES.into())
+        if self.driver.touchpad_enabled() {
+            Ok(CAPABILITIES.into())
+        } else {
+            Ok(Vec::new())
+        }
     }
 }
 
