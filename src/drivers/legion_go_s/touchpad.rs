@@ -63,15 +63,24 @@ impl TouchpadSource {
                 Ok(Self::Gamepad)
             }
             "absolute" => {
-                // Captures on SIPO firmware v12 show a frozen IF2 absolute
-                // report and signed IF6 deltas even with absolute configured.
-                // Do not assume this holds for other manufacturers/versions.
+                // Older firmware does not support native absolute input:
+                // SIPO needs v21 or newer, BetterLife needs v15 or newer.
                 let manufacturer = read("touchpad/manufacturer").unwrap_or_default();
                 let version = read("touchpad/version").unwrap_or_default();
-                if manufacturer.trim() == "SIPO" && version.trim() == "12" {
+                let minimum_version = match manufacturer.trim() {
+                    "SIPO" => 21,
+                    "BetterLife" => 15,
+                    _ => return Ok(Self::Native),
+                };
+                let Ok(version) = version.trim().parse::<u8>() else {
+                    return Ok(Self::Native);
+                };
+                if version < minimum_version {
                     log::warn!(
-                        "Legion Go S SIPO v12 touchpad: configured absolute mode may produce \
-                         frozen native reports; using gamepad-report REL-to-ABS fallback"
+                        "Legion Go S {} touchpad firmware v{version} is out of date; \
+                         update your touchpad firmware to v{minimum_version} or newer. \
+                         Using gamepad-report REL-to-ABS fallback",
+                        manufacturer.trim()
                     );
                     return Ok(Self::Gamepad);
                 }
@@ -187,23 +196,71 @@ mod tests {
     fn selects_active_os_mode() {
         for os in ["linux\n", "windows\n"] {
             assert_eq!(
-                source(os, "absolute\n", "BetterLife", "12").unwrap(),
+                source(os, "absolute\n", "BetterLife", "15").unwrap(),
                 TouchpadSource::Native
             );
             assert_eq!(
-                source(os, "relative\n", "BetterLife", "12").unwrap(),
+                source(os, "relative\n", "BetterLife", "15").unwrap(),
                 TouchpadSource::Gamepad
             );
         }
     }
 
     #[test]
-    fn firmware_quirk_is_limited_to_sipo_v12() {
-        assert_eq!(
-            source("linux", "absolute", "SIPO\n", "12\n").unwrap(),
-            TouchpadSource::Gamepad
-        );
-        for (manufacturer, version) in [("SIPO", "13"), ("BetterLife", "12"), ("", "")] {
+    fn outdated_firmware_uses_relative_fallback_in_absolute_mode() {
+        for os in ["linux", "windows"] {
+            for (manufacturer, version) in [
+                ("SIPO", "0"),
+                ("SIPO", "9"),
+                ("SIPO\n", "12\n"),
+                ("SIPO", "20"),
+                ("BetterLife", "0"),
+                ("BetterLife", "12"),
+                ("BetterLife\n", "14\n"),
+            ] {
+                assert_eq!(
+                    source(os, "absolute", manufacturer, version).unwrap(),
+                    TouchpadSource::Gamepad,
+                    "{os} {manufacturer} {version}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn supported_firmware_keeps_native_absolute_input() {
+        for os in ["linux", "windows"] {
+            for (manufacturer, version) in [
+                ("SIPO", "21"),
+                ("SIPO", "22"),
+                ("SIPO", "255"),
+                ("BetterLife", "15"),
+                ("BetterLife", "16"),
+                ("BetterLife", "255"),
+            ] {
+                assert_eq!(
+                    source(os, "absolute", manufacturer, version).unwrap(),
+                    TouchpadSource::Native,
+                    "{os} {manufacturer} {version}"
+                );
+                assert_eq!(
+                    source(os, "relative", manufacturer, version).unwrap(),
+                    TouchpadSource::Gamepad
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_firmware_does_not_guess_relative() {
+        for (manufacturer, version) in [
+            ("Unknown", "1"),
+            ("", ""),
+            ("SIPO", ""),
+            ("BetterLife", "invalid"),
+            ("SIPO", "256"),
+            ("BetterLife", "-1"),
+        ] {
             assert_eq!(
                 source("linux", "absolute", manufacturer, version).unwrap(),
                 TouchpadSource::Native
