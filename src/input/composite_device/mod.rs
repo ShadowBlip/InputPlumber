@@ -2080,7 +2080,8 @@ impl CompositeDevice {
                 self.active_inputs.remove(index);
             }
 
-            let target_event = NativeEvent::new(cap.clone(), event.get_value());
+            let target_event =
+                NativeEvent::new(self.intercept_mode_target_cap.clone(), event.get_value());
             log::trace!("Release event: {target_event:?}");
             self.write_chord_events(vec![target_event]).await?;
 
