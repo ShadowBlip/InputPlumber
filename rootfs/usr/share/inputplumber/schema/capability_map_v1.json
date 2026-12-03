@@ -242,7 +242,12 @@
             "KeyRed",
             "KeyGreen",
             "KeyYellow",
-            "KeyBlue"
+            "KeyBlue",
+            "KeyHomepage",
+            "KeySelect",
+            "KeyVoiceCommand",
+            "KeyRewind",
+            "KeyFastForward"
           ]
         },
         "mouse": {

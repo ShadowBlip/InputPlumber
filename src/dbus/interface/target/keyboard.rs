@@ -240,6 +240,11 @@ fn capability_from_key_string(key: &str) -> Capability {
         "KEY_GREEN" => Capability::Keyboard(Keyboard::KeyGreen),
         "KEY_YELLOW" => Capability::Keyboard(Keyboard::KeyYellow),
         "KEY_BLUE" => Capability::Keyboard(Keyboard::KeyBlue),
+        "KEY_HOMEPAGE" => Capability::Keyboard(Keyboard::KeyHomepage),
+        "KEY_SELECT" => Capability::Keyboard(Keyboard::KeySelect),
+        "KEY_VOICECOMMAND" => Capability::Keyboard(Keyboard::KeyVoiceCommand),
+        "KEY_REWIND" => Capability::Keyboard(Keyboard::KeyRewind),
+        "KEY_FASTFORWARD" => Capability::Keyboard(Keyboard::KeyFastForward),
         _ => Capability::NotImplemented,
     }
 }
