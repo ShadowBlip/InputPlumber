@@ -415,6 +415,11 @@ fn actions_from_capability(capability: Capability) -> Vec<Action> {
             Keyboard::KeyGreen => vec![Action::None],
             Keyboard::KeyYellow => vec![Action::None],
             Keyboard::KeyBlue => vec![Action::None],
+            Keyboard::KeyHomepage => vec![Action::Guide],
+            Keyboard::KeySelect => vec![Action::Accept],
+            Keyboard::KeyVoiceCommand => vec![Action::None],
+            Keyboard::KeyRewind => vec![Action::None],
+            Keyboard::KeyFastForward => vec![Action::None],
         },
         Capability::Touchpad(_) => vec![Action::None],
         Capability::Touchscreen(touch) => match touch {
