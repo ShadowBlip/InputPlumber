@@ -5,6 +5,7 @@ name: AYN Thor Lite
 
 options:
   auto_manage: true
+  persist: true
 
 matches:
   - udev:

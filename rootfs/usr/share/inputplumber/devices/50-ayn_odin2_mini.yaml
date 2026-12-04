@@ -5,6 +5,7 @@ name: AYN Odin 2 Mini
 
 options:
   auto_manage: true
+  persist: true
 
 matches:
   - udev:
