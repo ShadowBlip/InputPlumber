@@ -5,6 +5,7 @@ name: Retroid Pocket 6
 
 options:
   auto_manage: true
+  persist: true
 
 matches:
   - udev:
@@ -12,6 +13,11 @@ matches:
       attributes:
         - name: compatible
           value: retroidpocket,rp6
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: compatible
+          value: retroidpocket,rp6-top-dpad
 
 source_devices:
   - group: gamepad

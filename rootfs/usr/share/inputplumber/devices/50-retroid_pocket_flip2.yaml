@@ -5,6 +5,7 @@ name: Retroid Pocket Flip 2
 
 options:
   auto_manage: true
+  persist: true
 
 matches:
   - udev:
