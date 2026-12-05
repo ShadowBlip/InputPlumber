@@ -1590,6 +1590,19 @@ impl Manager {
         let dev_name = device.name();
         let sys_name = device.sysname();
         log::debug!("Device removed: {dev_name} ({sys_name})");
+
+        // udev reports a remove when another driver takes the interface, then re-adds it.
+        // The old source still holds the node, so the re-add cannot open it.
+        let syspath = PathBuf::from(device.syspath());
+        let devnode = device.devnode();
+        let devnode_gone = !devnode.is_empty() && !PathBuf::from(&devnode).exists();
+        if syspath.exists() && !devnode_gone {
+            log::debug!(
+                "Ignoring remove uevent for {dev_name} ({sys_name}): device is still present"
+            );
+            return Ok(());
+        }
+
         let path = ObjectPath::from_string_unchecked(format!("{BUS_SOURCES_PREFIX}/{sys_name}"));
         log::debug!("Device dbus path: {path}");
 
