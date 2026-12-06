@@ -7,7 +7,7 @@ pub mod device_test;
 pub mod device;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     error::Error,
     ffi::CString,
     fs, io,
@@ -36,6 +36,50 @@ struct NodeAttributes {
 static SAVED_PERMISSIONS: LazyLock<Mutex<HashMap<String, NodeAttributes>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Where a link is kept for every node InputPlumber hides.
+const HIDDEN_DIR: &str = "/dev/inputplumber/by-hidden";
+
+/// Where a node is moved to when hiding it by permissions is not enough.
+const SOURCES_DIR: &str = "/dev/inputplumber/sources";
+
+/// Where a node lives once it is no longer hidden.
+fn restored_node_path(name: &str) -> String {
+    if name.starts_with("event") || name.starts_with("js") {
+        format!("/dev/input/{name}")
+    } else {
+        format!("/dev/{name}")
+    }
+}
+
+/// Give a hidden node back its path and its attributes. `extra_key` is a path the caller
+/// knew the device by, which may differ from the node path.
+fn restore_hidden_node(name: &str, extra_key: Option<&str>) {
+    let dst_path = restored_node_path(name);
+
+    // Move the device back before touching attributes, as they apply to the restored node.
+    let src_path = format!("{SOURCES_DIR}/{name}");
+    if Path::new(&src_path).exists() {
+        log::debug!("Restoring device node path '{src_path}' to '{dst_path}'");
+        if let Err(e) = fs::rename(&src_path, &dst_path) {
+            log::warn!("Failed to move device node from {src_path} to {dst_path}: {e}");
+        }
+    }
+
+    let attrs = SAVED_PERMISSIONS
+        .lock()
+        .ok()
+        .and_then(|mut saved| {
+            saved
+                .remove(&dst_path)
+                .or_else(|| extra_key.and_then(|key| saved.remove(key)))
+        });
+    if let Some(attrs) = attrs {
+        restore_node_attributes(Path::new(&dst_path), attrs);
+    }
+
+    let _ = fs::remove_file(format!("{HIDDEN_DIR}/{name}"));
+}
+
 /// Restore the saved mode and ownership of a device node if it exists.
 fn restore_node_attributes(path: &Path, attrs: NodeAttributes) {
     if let Ok(metadata) = fs::metadata(path) {
@@ -63,11 +107,7 @@ pub async fn hide_device(path: &str, flags: &[HideFlag]) -> Result<(), Box<dyn E
         return Err("Unable to create match rule for device".into());
     };
 
-    let dst_path = if name.starts_with("event") || name.starts_with("js") {
-        format!("/dev/input/{name}")
-    } else {
-        format!("/dev/{name}")
-    };
+    let dst_path = restored_node_path(&name);
 
     if let Ok(metadata) = fs::metadata(&dst_path).or_else(|_| fs::metadata(path)) {
         let attrs = NodeAttributes {
@@ -118,7 +158,7 @@ KERNEL=="hidraw[0-9]*", SUBSYSTEM=="{subsystem}", MODE="000", GROUP="root", TAG-
     let mut mv_late_rule = String::new();
     if flags.contains(&HideFlag::MoveSourceDevice) {
         // Create the directory to move devnodes to
-        tokio::fs::create_dir_all("/dev/inputplumber/sources").await?;
+        tokio::fs::create_dir_all(SOURCES_DIR).await?;
 
         // Find the mv command to use for hiding
         let Some(mv_cmd) = find_executable("mv") else {
@@ -257,34 +297,8 @@ pub async fn unhide_device(path: String) -> Result<(), Box<dyn Error>> {
     // Remove all created udev rules
     remove_hide_rules(name);
 
-    let hidden_symlink = format!("/dev/inputplumber/by-hidden/{name}");
-    if Path::new(&hidden_symlink).exists() {
-        let _ = fs::remove_file(&hidden_symlink);
-    }
+    restore_hidden_node(name, Some(&path));
 
-    // Move the device back
-    let src_path = format!("/dev/inputplumber/sources/{name}");
-    let dst_path = if name.starts_with("event") || name.starts_with("js") {
-        format!("/dev/input/{name}")
-    } else {
-        format!("/dev/{name}")
-    };
-    if Path::new(&src_path).exists() {
-        log::debug!("Restoring device node path '{src_path}' to '{dst_path}'");
-        if let Err(e) = fs::rename(&src_path, &dst_path) {
-            log::warn!("Failed to move device node from {src_path} to {dst_path}: {e}");
-        }
-    }
-
-    let saved_attrs = SAVED_PERMISSIONS
-        .lock()
-        .ok()
-        .and_then(|mut m| m.remove(&dst_path).or_else(|| m.remove(&path)));
-    if let Some(attrs) = saved_attrs {
-        restore_node_attributes(Path::new(&dst_path), attrs);
-    }
-
-    // Reload udev
     reload_children(parent).await?;
 
     Ok(())
@@ -305,52 +319,23 @@ pub async fn unhide_all() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    if Path::new("/dev/inputplumber/by-hidden").is_dir() {
-        if let Ok(entries) = fs::read_dir("/dev/inputplumber/by-hidden") {
-            for entry in entries.flatten() {
-                let symlink_path = entry.path();
-                if let Ok(target) = fs::canonicalize(&symlink_path) {
-                    let target_str = target.to_string_lossy().to_string();
-                    let saved_attrs = SAVED_PERMISSIONS
-                        .lock()
-                        .ok()
-                        .and_then(|mut m| m.remove(&target_str));
-                    if let Some(attrs) = saved_attrs {
-                        restore_node_attributes(&target, attrs);
-                    }
-                }
-                let _ = fs::remove_file(symlink_path);
-            }
+    // Restore every node on record, whether it was hidden by permissions or moved aside.
+    let mut names: HashSet<String> = HashSet::new();
+    for dir in [HIDDEN_DIR, SOURCES_DIR] {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            names.insert(entry.file_name().to_string_lossy().to_string());
         }
-        let _ = fs::remove_dir("/dev/inputplumber/by-hidden");
     }
 
-    // Move all devices back
-    if Path::new("/dev/inputplumber/sources").is_dir() {
-        if let Ok(entries) = fs::read_dir("/dev/inputplumber/sources") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                let name = name.as_str();
-                let dst_path = if name.starts_with("event") || name.starts_with("js") {
-                    format!("/dev/input/{name}")
-                } else {
-                    format!("/dev/{name}")
-                };
-                log::debug!("Restoring device node path {path:?} to '{dst_path}'");
-                if let Err(e) = fs::rename(&path, &dst_path) {
-                    log::warn!("Failed to move device node from {path:?} to {dst_path}: {e}");
-                }
-                let saved_attrs = SAVED_PERMISSIONS
-                    .lock()
-                    .ok()
-                    .and_then(|mut m| m.remove(&dst_path));
-                if let Some(attrs) = saved_attrs {
-                    restore_node_attributes(Path::new(&dst_path), attrs);
-                }
-            }
-        }
-        let _ = fs::remove_dir("/dev/inputplumber/sources");
+    for name in names {
+        restore_hidden_node(&name, None);
+    }
+
+    for dir in [HIDDEN_DIR, SOURCES_DIR] {
+        let _ = fs::remove_dir(dir);
     }
 
     if let Ok(mut saved) = SAVED_PERMISSIONS.lock() {
