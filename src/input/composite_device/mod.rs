@@ -9,12 +9,18 @@ use std::{
         BTreeSet, HashSet,
     },
     error::Error,
+    io,
     path::Path,
+    time::Instant,
 };
 
 use evdev::InputEvent;
 use targets::CompositeDeviceTargets;
-use tokio::{sync::mpsc, task::JoinSet, time::Duration};
+use tokio::{
+    sync::mpsc,
+    task::JoinSet,
+    time::{sleep, Duration},
+};
 use zbus::{object_server::Interface, Connection};
 
 use crate::{
@@ -73,6 +79,20 @@ pub enum InterceptMode {
 /// The minimum time permitted between DOWN and UP button events for
 /// userspace to see a valid input.
 const MIN_EVENT_TIME: Duration = Duration::from_millis(16);
+
+/// How long to keep trying to add a source device that another process is holding.
+const DEVICE_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long to wait between attempts to add a source device that is in use.
+const DEVICE_RETRY_DELAY: Duration = Duration::from_millis(200);
+
+/// Returns true when the given error means another process has exclusive access to a device.
+fn is_device_in_use(error: &(dyn Error + Send + Sync + 'static)) -> bool {
+    matches!(
+        error.downcast_ref::<io::Error>(),
+        Some(e) if e.kind() == io::ErrorKind::ResourceBusy
+    )
+}
 
 /// A [CompositeDevice] represents any number source input devices that
 /// can translate input to any target devices
@@ -147,6 +167,9 @@ pub struct CompositeDevice {
     persistent_id: Option<String>,
     /// Unique identifiers for running source devices. E.g. ["evdev://event0"]
     source_devices_used: Vec<String>,
+    /// When to stop retrying the addition of a source device that another process is holding.
+    /// E.g. {"evdev://event0": Instant}
+    source_device_retries: HashMap<String, Instant>,
     /// State of target devices attached to the composite device
     targets: CompositeDeviceTargets,
     /// Whether or not force feedback output events should be routed to
@@ -218,6 +241,7 @@ impl CompositeDevice {
             source_device_persistent_ids: HashMap::new(),
             persistent_id: None,
             source_devices_used: Vec::new(),
+            source_device_retries: HashMap::new(),
             targets: CompositeDeviceTargets::new(conn, dbus_path, tx.into(), manager),
             ff_enabled: true,
             ff_effect_ids: (0..64).collect(),
@@ -1608,10 +1632,17 @@ impl CompositeDevice {
 
     /// Executed whenever a source device is added to this [CompositeDevice].
     async fn on_source_device_added(&mut self, device: DeviceInfo) -> Result<(), Box<dyn Error>> {
-        if let Err(e) = self.add_source_device(device) {
+        if let Err(e) = self.add_source_device(device.clone()) {
+            // A process that opened the device before it was hidden keeps using it until it
+            // notices the node is gone. Waiting gets the device back, whereas giving up needs a
+            // daemon restart.
+            if is_device_in_use(&*e) && self.schedule_source_device_retry(&device) {
+                return Ok(());
+            }
             log::error!("add_source_device failed: {:?}", e);
             return Err(e.to_string().into());
         }
+        self.source_device_retries.remove(&device.get_id());
         self.run_source_devices().await?;
 
         // Signal to DBus that source devices have changed
@@ -1622,6 +1653,42 @@ impl CompositeDevice {
             self.source_devices_used
         );
         Ok(())
+    }
+
+    /// Asks the composite device to add the given source device again at a later time. Returns
+    /// false once the attempts are used up so the caller can report the failure.
+    fn schedule_source_device_retry(&mut self, device: &DeviceInfo) -> bool {
+        // A suspended composite device stops its source devices and adds them again on resume.
+        if !self.targets.get_suspended_devices().is_empty() {
+            return false;
+        }
+
+        let id = device.get_id();
+        let now = Instant::now();
+        if let Some(deadline) = self.source_device_retries.get(&id) {
+            if now >= *deadline {
+                self.source_device_retries.remove(&id);
+                log::error!(
+                    "Giving up on {id}, another process used it for {DEVICE_RETRY_TIMEOUT:?}"
+                );
+                return false;
+            }
+            log::trace!("Waiting for another process to let go of {id}");
+        } else {
+            log::warn!("Another process is using {id}, adding it again in {DEVICE_RETRY_DELAY:?}");
+            self.source_device_retries
+                .insert(id, now + DEVICE_RETRY_TIMEOUT);
+        }
+
+        let client = self.client();
+        let device = device.clone();
+        tokio::spawn(async move {
+            sleep(DEVICE_RETRY_DELAY).await;
+            if let Err(e) = client.add_source_device(device).await {
+                log::debug!("Failed to add the source device again: {e:?}");
+            }
+        });
+        true
     }
 
     /// Executed whenever a source device is removed from this [CompositeDevice]
