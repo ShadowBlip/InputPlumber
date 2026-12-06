@@ -41,6 +41,7 @@ use crate::input::{
 use crate::udev::{
     self,
     device::{AttributeGetter, UdevDevice},
+    hide_device, HideFlag,
 };
 use crate::{
     constants::{BUS_PREFIX, BUS_SOURCES_PREFIX, BUS_TARGETS_PREFIX},
@@ -191,6 +192,46 @@ pub struct Manager {
     /// Devices that udev has not finished initializing, keyed by
     /// (subsystem, sysname) with the recheck attempt count
     uninitialized_udev_devices: HashMap<(String, String), u32>,
+}
+
+/// Hide the node before its driver opens it. Hiding a node that is already open leaves the
+/// driver reading a node that no longer exists.
+async fn hide_source_device(config: &CompositeDeviceConfig, device: &DeviceInfo) {
+    let passthru = config
+        .get_matching_device(device)
+        .and_then(|c| c.passthrough)
+        .unwrap_or(false);
+    if passthru {
+        return;
+    }
+
+    let DeviceInfo::Udev(device) = device;
+    let subsystem = device.subsystem();
+    if subsystem == "iio" || subsystem == "tty" {
+        return;
+    }
+
+    // The device should be hidden if either the udev device has the appropriate property set
+    // OR if inputplumber was run with the appropriate environment variable.
+    let hide_from_root = match std::env::var("HIDE_DEVICES_FROM_ROOT") {
+        Ok(value) => value == "1" || value == "true",
+        Err(_) => device
+            .get_property("HIDE_DEVICES_FROM_ROOT")
+            .map(|value| value == "1" || value == "true")
+            .unwrap_or(false),
+    };
+    let flags: &[HideFlag] = if hide_from_root {
+        &[HideFlag::ChangePermissions, HideFlag::MoveSourceDevice]
+    } else {
+        &[HideFlag::ChangePermissions]
+    };
+
+    let source_path = device.devnode();
+    log::debug!("Hiding device: {source_path}");
+    if let Err(e) = hide_device(source_path.as_str(), flags).await {
+        log::warn!("Failed to hide device '{source_path}': {e:?}");
+    }
+    log::debug!("Finished hiding device: {source_path}");
 }
 
 impl Manager {
@@ -1202,7 +1243,8 @@ impl Manager {
                 continue;
             };
 
-            self.add_device_to_composite_device(device, client).await?;
+            self.add_device_to_composite_device(config, device, client)
+                .await?;
             self.source_devices_used
                 .insert(id.clone(), composite_device.clone());
             let composite_id = composite_device.clone();
@@ -1260,6 +1302,8 @@ impl Manager {
                     "Found a matching {} device {id} in config {path:?}, creating CompositeDevice",
                     device.kind()
                 );
+                hide_source_device(&config, &device).await;
+
                 let dev = self.create_composite_device_from_config(path, &config, device)?;
 
                 // Get the target input devices from the config
@@ -1797,9 +1841,11 @@ impl Manager {
 
     async fn add_device_to_composite_device(
         &self,
+        config: &CompositeDeviceConfig,
         device: DeviceInfo,
         client: &CompositeDeviceClient,
     ) -> Result<(), Box<dyn Error>> {
+        hide_source_device(config, &device).await;
         client.add_source_device(device).await?;
         Ok(())
     }
