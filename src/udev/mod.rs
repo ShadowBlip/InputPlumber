@@ -36,7 +36,7 @@ struct NodeAttributes {
 static SAVED_PERMISSIONS: LazyLock<Mutex<HashMap<String, NodeAttributes>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Where a link is kept for every node InputPlumber hides.
+/// Where InputPlumber keeps what it needs to undo a hide after the process is gone.
 const HIDDEN_DIR: &str = "/dev/inputplumber/by-hidden";
 
 /// Where a node is moved to when hiding it by permissions is not enough.
@@ -51,10 +51,48 @@ fn restored_node_path(name: &str) -> String {
     }
 }
 
+/// Path of the attrs record for a hidden node.
+fn hidden_record_path(name: &str) -> String {
+    format!("{HIDDEN_DIR}/{name}.attrs")
+}
+
+/// Record a hidden node and the attributes needed to restore it.
+fn record_hidden_node(name: &str, path: &str, attrs: NodeAttributes) {
+    if let Err(e) = fs::create_dir_all(HIDDEN_DIR) {
+        log::warn!("Failed to create {HIDDEN_DIR}: {e}");
+        return;
+    }
+    let record = format!("{path} {:o} {} {}\n", attrs.mode, attrs.uid, attrs.gid);
+    if let Err(e) = fs::write(hidden_record_path(name), record) {
+        log::warn!("Failed to save attributes of hidden node {path}: {e}");
+    }
+}
+
+/// Read the attributes an earlier run saved for a hidden node.
+fn read_hidden_record(name: &str) -> Option<(String, NodeAttributes)> {
+    let record = fs::read_to_string(hidden_record_path(name)).ok()?;
+    let mut fields = record.split_whitespace();
+    let path = fields.next()?.to_string();
+    let mode = u32::from_str_radix(fields.next()?, 8).ok()?;
+    let uid = fields.next()?.parse().ok()?;
+    let gid = fields.next()?.parse().ok()?;
+    Some((path, NodeAttributes { mode, uid, gid }))
+}
+
+/// Drop the record of a hidden node.
+fn forget_hidden_node(name: &str) {
+    let _ = fs::remove_file(hidden_record_path(name));
+    let _ = fs::remove_file(format!("{HIDDEN_DIR}/{name}"));
+}
+
 /// Give a hidden node back its path and its attributes. `extra_key` is a path the caller
 /// knew the device by, which may differ from the node path.
 fn restore_hidden_node(name: &str, extra_key: Option<&str>) {
-    let dst_path = restored_node_path(name);
+    let record = read_hidden_record(name);
+    let dst_path = record
+        .as_ref()
+        .map(|(path, _)| path.clone())
+        .unwrap_or_else(|| restored_node_path(name));
 
     // Move the device back before touching attributes, as they apply to the restored node.
     let src_path = format!("{SOURCES_DIR}/{name}");
@@ -65,6 +103,7 @@ fn restore_hidden_node(name: &str, extra_key: Option<&str>) {
         }
     }
 
+    // Prefer what this run saved, then the record an earlier run left behind.
     let attrs = SAVED_PERMISSIONS
         .lock()
         .ok()
@@ -72,12 +111,13 @@ fn restore_hidden_node(name: &str, extra_key: Option<&str>) {
             saved
                 .remove(&dst_path)
                 .or_else(|| extra_key.and_then(|key| saved.remove(key)))
-        });
+        })
+        .or_else(|| record.map(|(_, attrs)| attrs));
     if let Some(attrs) = attrs {
         restore_node_attributes(Path::new(&dst_path), attrs);
     }
 
-    let _ = fs::remove_file(format!("{HIDDEN_DIR}/{name}"));
+    forget_hidden_node(name);
 }
 
 /// Restore the saved mode and ownership of a device node if it exists.
@@ -102,25 +142,41 @@ pub async fn hide_device(path: &str, flags: &[HideFlag]) -> Result<(), Box<dyn E
     // Get the device to hide
     let device = get_device(path.to_string()).await?;
     let name = device.name.clone();
+    let Some(parent) = device.get_parent() else {
+        return Err("Unable to determine parent for device".into());
+    };
     let subsystem = device.subsystem.clone();
     let Some(match_rule) = device.get_match_rule() else {
         return Err("Unable to create match rule for device".into());
     };
 
-    let dst_path = restored_node_path(&name);
+    let dst_path = if name.starts_with("event") || name.starts_with("js") {
+        format!("/dev/input/{name}")
+    } else {
+        format!("/dev/{name}")
+    };
 
-    if let Ok(metadata) = fs::metadata(&dst_path).or_else(|_| fs::metadata(path)) {
-        let attrs = NodeAttributes {
+    // Only the first hide of a node has attributes worth restoring. A node we already
+    // hid reads back as mode 0.
+    let hidden_by_us = SAVED_PERMISSIONS
+        .lock()
+        .map(|saved| saved.contains_key(&dst_path))
+        .unwrap_or(false);
+    let attrs = fs::metadata(&dst_path)
+        .or_else(|_| fs::metadata(path))
+        .map(|metadata| NodeAttributes {
             mode: metadata.permissions().mode() & 0o7777,
             uid: metadata.uid(),
             gid: metadata.gid(),
-        };
-        if attrs.mode != 0 {
-            if let Ok(mut saved) = SAVED_PERMISSIONS.lock() {
-                saved.insert(dst_path.clone(), attrs);
-                if path != dst_path {
-                    saved.insert(path.to_string(), attrs);
-                }
+        })
+        .ok();
+    let hidden = hidden_by_us || attrs.map(|attrs| attrs.mode == 0).unwrap_or(false);
+
+    if let Some(attrs) = attrs.filter(|_| !hidden) {
+        if let Ok(mut saved) = SAVED_PERMISSIONS.lock() {
+            saved.insert(dst_path.clone(), attrs);
+            if path != dst_path {
+                saved.insert(path.to_string(), attrs);
             }
         }
     }
@@ -214,10 +270,19 @@ LABEL="inputplumber_end"
     );
     fs::write(rule_path, rule)?;
 
-    // Reload udev
-    reload_rules().await?;
+    // Reload only updates the rules udev has on disk. Retriggering makes udev process
+    // the devices that exist now so the new rule takes effect on their nodes.
+    reload_children(parent).await?;
 
-    // Replace the node so clients watching it drop their fd.
+    // Write the record before replacing the node, so a crash cannot leave it hidden with
+    // no way back.
+    if !hidden {
+        if let Some(attrs) = attrs {
+            record_hidden_node(&name, &dst_path, attrs);
+        }
+    }
+
+    // Replace the node so watchers close it and cannot open it again.
     if flags.contains(&HideFlag::ChangePermissions) && !flags.contains(&HideFlag::MoveSourceDevice)
     {
         // Strip any prefix before parsing.
@@ -287,8 +352,25 @@ pub fn remove_hide_rules(name: &str) {
 
 /// Unhide the given device
 pub async fn unhide_device(path: String) -> Result<(), Box<dyn Error>> {
-    // Get the device to unhide
-    let device = get_device(path.clone()).await?;
+    // A device with no node left cannot be restored. Its rules and record have to go too,
+    // or the next device using this name inherits them.
+    let device = match get_device(path.clone()).await {
+        Ok(device) => Some(device),
+        Err(e) => {
+            if Path::new(&path).exists() {
+                return Err(e);
+            }
+            let name = path.rsplit('/').next().unwrap_or_default().to_string();
+            log::debug!("Dropping rules and record of {path}, device is gone: {e}");
+            remove_hide_rules(&name);
+            forget_hidden_node(&name);
+            None
+        }
+    };
+    let Some(device) = device else {
+        reload_rules().await?;
+        return Ok(());
+    };
     let name = device.name.as_str();
     let Some(parent) = device.get_parent() else {
         return Err("Unable to determine parent for device".into());
@@ -299,6 +381,7 @@ pub async fn unhide_device(path: String) -> Result<(), Box<dyn Error>> {
 
     restore_hidden_node(name, Some(&path));
 
+    // Retrigger the parent so udev evaluates the rules again now that they are gone.
     reload_children(parent).await?;
 
     Ok(())
@@ -326,7 +409,13 @@ pub async fn unhide_all() -> Result<(), Box<dyn Error>> {
             continue;
         };
         for entry in entries.flatten() {
-            names.insert(entry.file_name().to_string_lossy().to_string());
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            names.insert(
+                file_name
+                    .strip_suffix(".attrs")
+                    .unwrap_or(file_name.as_str())
+                    .to_string(),
+            );
         }
     }
 
@@ -344,19 +433,8 @@ pub async fn unhide_all() -> Result<(), Box<dyn Error>> {
 
     let _ = fs::remove_dir("/dev/inputplumber");
 
-    // Reload udev rules
+    // Retrigger every managed subsystem so udev evaluates the rules again.
     reload_all().await?;
-
-    Ok(())
-}
-
-/// Reload the udev ruleset so new and removed rules take effect.
-async fn reload_rules() -> Result<(), Box<dyn Error>> {
-    log::debug!("Reloading udev rules: udevadm control --reload-rules");
-    let _ = Command::new("udevadm")
-        .args(["control", "--reload-rules"])
-        .output()
-        .await?;
 
     Ok(())
 }
@@ -391,6 +469,17 @@ async fn reload_all() -> Result<(), Box<dyn Error>> {
                 .await?;
         }
     }
+
+    Ok(())
+}
+
+/// Reload the udev ruleset so new and removed rules take effect.
+async fn reload_rules() -> Result<(), Box<dyn Error>> {
+    log::debug!("Reloading udev rules: udevadm control --reload-rules");
+    let _ = Command::new("udevadm")
+        .args(["control", "--reload-rules"])
+        .output()
+        .await?;
 
     Ok(())
 }
