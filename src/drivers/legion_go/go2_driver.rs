@@ -15,6 +15,74 @@ use super::{
     GO2_PIDS, GP_IID, TIMEOUT, VID, XINPUT_COMMAND_ID, XINPUT_DATA, XINPUT_PACKET_SIZE,
 };
 
+/// Size of a Legion Go 2 IMU glitch in raw units: the high byte of one axis is
+/// off by one while the low byte is intact.
+const IMU_SPIKE_OFFSET: i32 = 256;
+/// How far a deviation may be from IMU_SPIKE_OFFSET and still count as a glitch.
+const IMU_SPIKE_TOLERANCE: i32 = 96;
+
+/// The Legion Go 2 handles occasionally report one IMU sample where a single
+/// axis is off by +/-256 raw (e.g. -257 instead of -1). The next sample is
+/// correct again. Hold the previous value for one sample when the deviation
+/// from the value predicted by the last two samples is about +/-256. Never
+/// hold two samples in a row, so a real change of that size is at most one
+/// sample late.
+#[derive(Debug, Default, Clone, Copy)]
+struct ImuSpikeAxis {
+    last: Option<i16>,
+    prev: Option<i16>,
+    held: bool,
+}
+
+impl ImuSpikeAxis {
+    fn filter(&mut self, value: i16) -> i16 {
+        if let (Some(last), Some(prev), false) = (self.last, self.prev, self.held) {
+            let predicted = 2 * last as i32 - prev as i32;
+            let deviation = (value as i32 - predicted).abs();
+            if (deviation - IMU_SPIKE_OFFSET).abs() <= IMU_SPIKE_TOLERANCE {
+                log::trace!("Dropping IMU glitch {value} (predicted {predicted})");
+                self.held = true;
+                return last;
+            }
+        }
+        self.held = false;
+        self.prev = self.last;
+        self.last = Some(value);
+        value
+    }
+}
+
+/// Removes single-sample IMU glitches from the Legion Go 2 handles.
+#[derive(Debug, Default, Clone, Copy)]
+struct ImuSpikeFilter {
+    axes: [ImuSpikeAxis; 12],
+}
+
+impl ImuSpikeFilter {
+    fn apply(&mut self, gen: LegionGoGen, report: &mut XInputDataReport) {
+        if gen != LegionGoGen::Gen2 {
+            return;
+        }
+        let fields: [&mut i16; 12] = [
+            &mut report.left_accel_x,
+            &mut report.left_accel_y,
+            &mut report.left_accel_z,
+            &mut report.left_gyro_x,
+            &mut report.left_gyro_y,
+            &mut report.left_gyro_z,
+            &mut report.right_accel_x,
+            &mut report.right_accel_y,
+            &mut report.right_accel_z,
+            &mut report.right_gyro_x,
+            &mut report.right_gyro_y,
+            &mut report.right_gyro_z,
+        ];
+        for (axis, field) in self.axes.iter_mut().zip(fields) {
+            *field = axis.filter(*field);
+        }
+    }
+}
+
 /// Legion Go hardware generation
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegionGoGen {
@@ -48,6 +116,8 @@ pub struct Driver {
     state: Option<XInputDataReport>,
     /// Hardware generation of this device
     gen: LegionGoGen,
+    /// IMU glitch filter, only applied on the Legion Go 2
+    imu_filter: ImuSpikeFilter,
 }
 
 impl Driver {
@@ -71,6 +141,7 @@ impl Driver {
             filtered_events: Default::default(),
             gen: get_legion_go_gen()?,
             state: None,
+            imu_filter: ImuSpikeFilter::default(),
         })
     }
 
@@ -164,7 +235,8 @@ impl Driver {
         &mut self,
         buf: [u8; XINPUT_PACKET_SIZE],
     ) -> Result<Vec<Event>, Box<dyn Error + Send + Sync>> {
-        let input_report = XInputDataReport::unpack(&buf)?;
+        let mut input_report = XInputDataReport::unpack(&buf)?;
+        self.imu_filter.apply(self.gen, &mut input_report);
 
         // Print input report for debugging
         //log::debug!("--- Input report ---");
@@ -628,5 +700,59 @@ impl Driver {
             }
         }
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use packed_struct::PackedStruct;
+
+    use super::{ImuSpikeAxis, ImuSpikeFilter, LegionGoGen, XInputDataReport, XINPUT_PACKET_SIZE};
+
+    fn run(values: &[i16]) -> Vec<i16> {
+        let mut axis = ImuSpikeAxis::default();
+        values.iter().map(|v| axis.filter(*v)).collect()
+    }
+
+    fn run_left_gyro_x(gen: LegionGoGen, values: &[i16]) -> Vec<i16> {
+        let mut filter = ImuSpikeFilter::default();
+        let mut report = XInputDataReport::unpack(&[0; XINPUT_PACKET_SIZE]).unwrap();
+        values
+            .iter()
+            .map(|v| {
+                report.left_gyro_x = *v;
+                filter.apply(gen, &mut report);
+                report.left_gyro_x
+            })
+            .collect()
+    }
+
+    #[test]
+    fn holds_single_sample_glitches_only() {
+        // Glitches seen on a Legion Go 2 left handle at rest
+        assert_eq!(run(&[0, -2, -1, -257, -1]), vec![0, -2, -1, -1, -1]);
+        assert_eq!(run(&[-1, -2, 254, -1, -2]), vec![-1, -2, -2, -1, -2]);
+        assert_eq!(run(&[-1, 0, -256, 0, -2]), vec![-1, 0, 0, 0, -2]);
+        assert_eq!(run(&[3492, 3499, 3242, 3498]), vec![3492, 3499, 3499, 3498]);
+
+        let noise = [3, -2, 5, 0, -4, 2, 1, -3];
+        assert_eq!(run(&noise), noise.to_vec());
+        let ramp: Vec<i16> = (0..20).map(|i| i * 300).collect();
+        assert_eq!(run(&ramp), ramp);
+        let jumps = [0, 0, 2000, -2000, 0];
+        assert_eq!(run(&jumps), jumps.to_vec());
+
+        // A real step is at most one sample late
+        assert_eq!(run(&[0, 0, 256, 256, 256]), vec![0, 0, 0, 256, 256]);
+    }
+
+    #[test]
+    fn filters_gen2_reports_only() {
+        let values = [0, -2, -1, -257, -1];
+        assert_eq!(
+            run_left_gyro_x(LegionGoGen::Gen2, &values),
+            vec![0, -2, -1, -1, -1]
+        );
+        assert_eq!(run_left_gyro_x(LegionGoGen::Gen1, &values), values.to_vec());
     }
 }
