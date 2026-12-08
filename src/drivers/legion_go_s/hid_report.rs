@@ -30,7 +30,7 @@ impl OutputReportType {
 }
 
 //XInputData
-#[derive(PackedStruct, Debug, Copy, Clone, PartialEq)]
+#[derive(PackedStruct, Debug, Default, Copy, Clone, PartialEq)]
 #[packed_struct(bit_numbering = "msb0", size_bytes = "32")]
 pub struct XInputDataReport {
     // byte 0
@@ -90,10 +90,11 @@ pub struct XInputDataReport {
     #[packed_field(bytes = "7")]
     pub r_stick_y: i8,
     // byte 8
-    #[packed_field(bits = "71")] // Deprecated
+    // Used only by the relative fallback; native ABS input comes from IF2.
+    #[packed_field(bits = "71")]
     pub rpad_touching: bool,
     // byte 9
-    #[packed_field(bits = "79")] // Deprecated
+    #[packed_field(bits = "79")]
     pub rpad_tap: bool,
     // byte 10
     #[packed_field(bytes = "10")]
