@@ -499,16 +499,16 @@ impl Driver {
                 &mut events,
                 Event::Inertia(InertialEvent::Accelerometer(InertialInput {
                     x: state.accel_x.to_primitive(),
-                    y: state.accel_z.to_primitive(),
-                    z: -state.accel_y.to_primitive(),
+                    y: -state.accel_y.to_primitive(),
+                    z: state.accel_z.to_primitive(),
                 })),
             );
             self.emit(
                 &mut events,
                 Event::Inertia(InertialEvent::Gyroscope(InertialInput {
                     x: state.pitch.to_primitive(),
-                    y: state.roll.to_primitive(),
-                    z: -state.yaw.to_primitive(),
+                    y: -state.yaw.to_primitive(),
+                    z: state.roll.to_primitive(),
                 })),
             );
         };
