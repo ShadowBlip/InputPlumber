@@ -224,7 +224,7 @@ impl SteamDeckDevice {
     }
 
     /// Handle any non-standard IN transfers (device -> host) for the gamepad iface
-    fn handle_xfer_in(&self, xfer: Xfer) -> Option<Reply> {
+    fn handle_xfer_in(&mut self, xfer: Xfer) -> Option<Reply> {
         // IN transfers do not have a setup request.
         let endpoint = xfer.ep;
 
@@ -392,7 +392,11 @@ impl SteamDeckDevice {
     }
 
     // Handle IN transfers (device -> host) for the gamepad interface
-    fn handle_xfer_in_gamepad(&self, xfer: Xfer) -> Reply {
+    fn handle_xfer_in_gamepad(&mut self, xfer: Xfer) -> Reply {
+        // The frame advances once per report that reaches the host.
+        let frame = self.state.frame.to_primitive();
+        self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
+
         // Pack the state
         let report_data = match self.state.pack() {
             Ok(data) => data,
@@ -1041,10 +1045,6 @@ impl TargetOutputDevice for SteamDeckDevice {
             self.config = config;
             self.config_rx = None;
         }
-
-        // Increment the frame
-        let frame = self.state.frame.to_primitive();
-        self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
 
         // Read from the device
         let xfer = {

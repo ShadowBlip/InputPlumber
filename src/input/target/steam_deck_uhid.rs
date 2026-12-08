@@ -4,7 +4,7 @@ use std::{
     fmt::Debug,
     fs::File,
     sync::mpsc::{channel, Receiver, TryRecvError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use packed_struct::{
@@ -54,6 +54,20 @@ use super::{
 // each other for chords.
 const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
 
+// A real Steam Deck sends an input report every 8ms.
+const REPORT_INTERVAL: Duration = Duration::from_millis(8);
+
+/// Events that cannot wait for the next frame.
+fn is_instant_event(capability: &Capability) -> bool {
+    matches!(
+        capability,
+        Capability::Gamepad(Gamepad::Button(_))
+            | Capability::Touchscreen(Touch::Button(_))
+            | Capability::Touchpad(Touchpad::LeftPad(Touch::Button(_)))
+            | Capability::Touchpad(Touchpad::RightPad(Touch::Button(_)))
+    )
+}
+
 pub struct SteamDeckUhidDevice {
     board_serial: String,
     chip_id: [u8; 15],
@@ -63,6 +77,10 @@ pub struct SteamDeckUhidDevice {
     /// a particular result with 'GetReport'
     current_report: ReportType,
     device: Option<UHIDDevice<File>>,
+    /// Set when input arrived that must be sent without waiting for the next report.
+    flush_pending: bool,
+    /// Deadline for the next report, advanced by the interval so it cannot drift.
+    next_report: Instant,
     lizard_mode_enabled: bool,
     queued_events: Vec<ScheduledNativeEvent>,
     /// Which string attribute the last GetStringAttribute SetReport asked for.
@@ -90,6 +108,8 @@ impl SteamDeckUhidDevice {
             config_rx: None,
             current_report: ReportType::InputData,
             device: None,
+            flush_pending: false,
+            next_report: Instant::now(),
             lizard_mode_enabled: false,
             queued_events: vec![],
             requested_string_attribute: StringAttribute::default(),
@@ -116,6 +136,25 @@ impl SteamDeckUhidDevice {
         })?;
 
         Ok(device)
+    }
+
+    /// Whether a report goes out now, because input demanded it or the interval elapsed.
+    fn write_frame_now(&self) -> bool {
+        self.flush_pending || Instant::now() >= self.next_report
+    }
+
+    fn write_pending_state(&mut self) -> Result<(), Box<dyn Error>> {
+        if !self.write_frame_now() {
+            return Ok(());
+        }
+        self.flush_pending = false;
+        self.next_report = (self.next_report + REPORT_INTERVAL).max(Instant::now());
+
+        // The frame advances once per report that reaches the host.
+        let frame = self.state.frame.to_primitive();
+        self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
+
+        self.write_state()
     }
 
     /// Write the current device state to the device
@@ -798,6 +837,9 @@ impl TargetInputDevice for SteamDeckUhidDevice {
     /// Update device state with input events
     fn write_event(&mut self, event: NativeEvent) -> Result<(), InputError> {
         log::trace!("Received event: {event:?}");
+        if is_instant_event(&event.as_capability()) {
+            self.flush_pending = true;
+        }
         self.update_state(event);
 
         Ok(())
@@ -906,23 +948,17 @@ impl TargetOutputDevice for SteamDeckUhidDevice {
             return Ok(vec![]);
         };
 
-        // Increment the frame
-        let frame = self.state.frame.to_primitive();
-        self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
-
         let event = match device.read() {
             Ok(event) => event,
             Err(err) => match err {
                 StreamError::Io(_e) => {
                     //log::error!("Error reading from UHID device: {e:?}");
-                    // Write the current state
-                    self.write_state()?;
+                    self.write_pending_state()?;
                     return Ok(vec![]);
                 }
                 StreamError::UnknownEventType(e) => {
                     log::warn!("Unknown event type: {:?}", e);
-                    // Write the current state
-                    self.write_state()?;
+                    self.write_pending_state()?;
                     return Ok(vec![]);
                 }
             },
@@ -1002,8 +1038,7 @@ impl TargetOutputDevice for SteamDeckUhidDevice {
             }
         };
 
-        // Write the current state
-        self.write_state()?;
+        self.write_pending_state()?;
 
         Ok(output_events)
     }
