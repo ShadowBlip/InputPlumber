@@ -115,6 +115,9 @@ busctl call org.shadowblip.InputPlumber \
 
 ### Device Compositing & Capability Maps
 
+Device-specific setup and protocol notes are available for the
+[Acer Predator Atlas 8](acer-atlas-8.md).
+
 One feature of InputPlumber is the ability to combine multiple input devices
 together into a single logical input device called a "Composite Device". This is
 often required for many handheld gaming PCs that have built-in gamepads with
