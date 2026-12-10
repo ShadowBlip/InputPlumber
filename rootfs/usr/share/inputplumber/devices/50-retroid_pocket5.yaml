@@ -5,6 +5,7 @@ name: Retroid Pocket 5
 
 options:
   auto_manage: true
+  persist: true
 
 matches:
   - udev:
