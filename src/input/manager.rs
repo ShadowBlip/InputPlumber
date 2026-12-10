@@ -88,6 +88,7 @@ pub enum ManagerCommand {
     CreateTargetDevice {
         kind: TargetDeviceTypeId,
         persistent_id: Option<String>,
+        dpad_to_buttons: bool,
         sender: mpsc::Sender<Result<String, ManagerError>>,
     },
     StopTargetDevice {
@@ -354,12 +355,17 @@ impl Manager {
                 ManagerCommand::CreateTargetDevice {
                     kind,
                     persistent_id,
+                    dpad_to_buttons,
                     sender,
                 } => {
                     // Create the target device
                     log::debug!("Got request to create target device: {kind}");
                     let device = match self
-                        .create_and_start_target_device(kind.as_str(), persistent_id.as_deref())
+                        .create_and_start_target_device(
+                            kind.as_str(),
+                            persistent_id.as_deref(),
+                            dpad_to_buttons,
+                        )
                         .await
                     {
                         Ok(device) => device,
@@ -789,6 +795,7 @@ impl Manager {
         &self,
         kind: &str,
         persistent_id: Option<&str>,
+        dpad_to_buttons: bool,
     ) -> Result<(String, TargetDevice), Box<dyn Error>> {
         log::trace!("Creating target device: {kind}");
         let Ok(target_id) = TargetDeviceTypeId::try_from(kind) else {
@@ -799,7 +806,7 @@ impl Manager {
         let path = self.next_target_path(target_id.device_class())?;
         let dbus = DBusInterfaceManager::new(self.dbus.connection().clone(), path.clone())?;
         let id = persistent_id.unwrap_or(&path);
-        let device = TargetDevice::from_type_id(target_id, dbus, id)?;
+        let device = TargetDevice::from_type_id(target_id, dbus, id, dpad_to_buttons)?;
 
         Ok((path, device))
     }
@@ -964,9 +971,13 @@ impl Manager {
         &mut self,
         kind: &str,
         persistent_id: Option<&str>,
+        dpad_to_buttons: bool,
     ) -> Result<HashMap<String, TargetDeviceClient>, ManagerError> {
         // Create the target device
-        let device = match self.create_target_device(kind, persistent_id).await {
+        let device = match self
+            .create_target_device(kind, persistent_id, dpad_to_buttons)
+            .await
+        {
             Ok(device) => device,
             Err(e) => {
                 let err = format!("Error creating target device: {e:?}");
@@ -1024,7 +1035,7 @@ impl Manager {
 
         // Create a DBus target device
         log::debug!("Creating target devices for {composite_path}");
-        let dbus_device = self.create_target_device("dbus", None).await?;
+        let dbus_device = self.create_target_device("dbus", None, false).await?;
         let dbus_devices = self.start_target_devices(vec![dbus_device]).await?;
         let dbus_paths = dbus_devices.keys();
         for dbus_path in dbus_paths {

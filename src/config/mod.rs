@@ -187,6 +187,12 @@ pub struct CompositeDeviceConfigOptions {
     pub auto_manage: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persist: Option<bool>,
+    /// If true, the emulated Xbox gamepad DPad is exposed as BTN_DPAD_*
+    /// buttons instead of ABS_HAT0X/ABS_HAT0Y hat axes. This allows opposite
+    /// DPad directions to be pressed simultaneously (e.g. for dance pads),
+    /// mirroring the kernel xpad driver's dpad_to_buttons option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dpad_to_buttons: Option<bool>,
 }
 
 /// Defines a platform match for loading a [CompositeDeviceConfig]
