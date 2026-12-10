@@ -742,6 +742,11 @@ impl TargetInputDevice for SteamDeckUhidDevice {
             };
 
             match cd_config.name.as_str() {
+                "Acer Atlas 8" | "Acer Predator Atlas 8" => {
+                    device_config.vendor = "Acer".to_string();
+                    device_config.name = "Predator Atlas 8 Controller".to_string();
+                    device_config.product_id = ProductId::Generic;
+                }
                 "Lenovo Legion Go" => {
                     device_config.vendor = "Lenovo".to_string();
                     device_config.name = "Legion Go Controller".to_string();
