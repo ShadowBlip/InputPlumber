@@ -14,6 +14,7 @@ BuildRequires: libudev-devel
 BuildRequires: llvm-devel
 BuildRequires: clang-devel
 BuildRequires:  systemd-rpm-macros
+Requires:       acl
 Requires:       libevdev
 Requires:       polkit
 Recommends:     linuxconsoletools
