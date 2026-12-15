@@ -167,7 +167,7 @@ impl AttributeGetter for ::udev::Device {
             return attr;
         }
         let Some(attr) = self.get_attribute_from_sysfs("input", "uniq") else {
-            return "".to_string();
+            return self.get_property_from_tree("HID_UNIQ").unwrap_or_default();
         };
         attr
     }
