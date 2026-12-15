@@ -11,6 +11,8 @@ The native Acer source handles the following reports:
 | 1 | `9e 00 00 05 00 ...` | Guide tap, including a synthesized release |
 | 1 | `9a`, byte 1 bit 1 | RightPaddle1 (M1) |
 | 1 | `9a`, byte 1 bit 2 | LeftPaddle1 (M2) |
+| 1 | `9a`, 16-bit codes at bytes 3 and 5, during a rear hold | up to two other held buttons |
+| 1 | `9b`, during a rear hold | sticks and triggers |
 | 2 | `37 81 ff` / `37 00 00` | QuickAccess press/release |
 | 2 | Keyboard report `03`, modifier `08`, Tab usage | Guide hold action |
 | 2 | Keyboard report `03`, F22 usage | QuickAccess2 hold action |
@@ -24,8 +26,22 @@ report.
 
 The report layouts were captured on a PA08-I51 with BIOS V1.05, EC 1.3 and USB
 controller release 0105. Ordinary controls and force feedback continue through
-xpad. Configure the rear buttons as **System Hotkeys** in Predator Sense to
-obtain the M1/M2 reports.
+xpad.
+
+The controller only sends `9a` rear button reports in its "System Hotkeys" rear
+button mode. In its default "Macro" mode it sends the rear buttons' stored
+mapping instead (for example as RB and B), or nothing. The source reads the mode
+with command `26` on interface 1 and, if needed, selects the System Hotkeys mode
+with command `24 01 01`. It restores the previous mode when it stops. Neither
+command saves anything in the controller's flash.
+
+While a rear button is held, the controller stops its XInput reports. Instead it
+names up to two other held buttons in `9a` and sends the sticks and triggers in
+`9b`. The source emits these during the hold. Afterwards xpad only reports
+changes against its state from before the hold, so at the end of the hold the
+source reads that state from the xpad event device and emits it for every button
+and axis the hold changed. A button or trigger held through a rear button press
+therefore stays held.
 
 ## Steam integration
 
