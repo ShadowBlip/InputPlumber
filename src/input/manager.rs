@@ -172,6 +172,9 @@ pub struct Manager {
     /// device consuming it.
     /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": Vec<(SourceDevice, "evdev://event3")>}
     composite_device_sources: HashMap<String, Vec<(SourceDevice, String)>>,
+    /// Bluetooth address of each [CompositeDevice] built from a Bluetooth source.
+    /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": "00:1f:32:99:eb:bf"}
+    composite_bluetooth_addrs: HashMap<String, String>,
     /// Map of target devices being used by a [CompositeDevice].
     /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": Vec<"/org/shadowblip/InputPlumber/devices/target/dbus0">}
     composite_device_targets: HashMap<String, HashSet<String>>,
@@ -194,6 +197,17 @@ pub struct Manager {
     /// Devices that udev has not finished initializing, keyed by
     /// (subsystem, sysname) with the recheck attempt count
     uninitialized_udev_devices: HashMap<(String, String), u32>,
+}
+
+/// Returns the Bluetooth address of a Bluetooth HID source device, if any.
+fn bluetooth_address(device: &DeviceInfo) -> Option<String> {
+    let DeviceInfo::Udev(udev) = device;
+    // HID_ID format: BBBB:VVVVVVVV:PPPPPPPP (0005 = Bluetooth).
+    if !udev.get_property_from_tree("HID_ID")?.starts_with("0005:") {
+        return None;
+    }
+    let uniq = udev.get_property_from_tree("HID_UNIQ")?;
+    (!uniq.is_empty()).then_some(uniq)
 }
 
 /// Returns the hidraw driver type for a source device, if one matches.
@@ -309,6 +323,7 @@ impl Manager {
             target_devices: HashMap::new(),
             used_configs: HashMap::new(),
             composite_device_sources: HashMap::new(),
+            composite_bluetooth_addrs: HashMap::new(),
             composite_device_targets: HashMap::new(),
             composite_device_tasks: Default::default(),
             manage_all_devices: false,
@@ -1185,6 +1200,7 @@ impl Manager {
         self.composite_device_targets.remove(&path);
         log::debug!("Used target devices: {:?}", self.composite_device_targets);
         self.composite_device_sources.remove(&path);
+        self.composite_bluetooth_addrs.remove(&path);
         log::debug!("Used source devices removed: {}", path);
 
         Ok(())
@@ -1227,6 +1243,8 @@ impl Manager {
             self.source_enumeration_ids.insert(id.clone(), enumeration);
         }
 
+        let bt_addr = bluetooth_address(&device);
+
         // Check all existing composite devices to see if this device is part of
         // their config
         'start: for composite_device in self.composite_devices.keys() {
@@ -1265,6 +1283,18 @@ impl Manager {
                         "{composite_device:?} maximum source devices reached: {max_sources}. Skipping."
                     );
                     continue;
+                }
+            }
+
+            if let (Some(addr), Some(existing)) = (
+                bt_addr.as_ref(),
+                self.composite_bluetooth_addrs.get(composite_device),
+            ) {
+                if !addr.eq_ignore_ascii_case(existing) {
+                    log::debug!(
+                        "Device {id} belongs to Bluetooth device {addr}, not {existing} in {composite_device}. Skipping."
+                    );
+                    continue 'start;
                 }
             }
 
@@ -1333,6 +1363,11 @@ impl Manager {
                 .get_mut(&composite_id)
                 .unwrap();
             sources.push((source_device.clone(), id.clone()));
+            if let Some(addr) = bt_addr {
+                self.composite_bluetooth_addrs
+                    .entry(composite_id)
+                    .or_insert(addr);
+            }
             self.source_devices.insert(id, source_device.clone());
 
             return Ok(());
@@ -1388,6 +1423,7 @@ impl Manager {
 
                 let dev =
                     self.create_composite_device_from_config(path, &config, device, driver_type)?;
+                let composite_path = dev.dbus_path().to_string();
 
                 // Get the target input devices from the config
                 let target_devices_config = config.target_devices.clone();
@@ -1400,6 +1436,9 @@ impl Manager {
                     source_device.clone(),
                 )
                 .await?;
+                if let Some(addr) = bt_addr {
+                    self.composite_bluetooth_addrs.insert(composite_path, addr);
+                }
 
                 return Ok(());
             }
