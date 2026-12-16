@@ -1,3 +1,4 @@
+pub mod acer_atlas;
 pub mod ayaneo_haptics;
 pub mod blocked;
 pub mod dualsense;
@@ -35,6 +36,7 @@ use crate::{
 };
 
 use self::{
+    acer_atlas::AcerAtlas,
     ayaneo_haptics::AyaneoHaptics,
     blocked::BlockedHidrawDevice,
     dualsense::DualSenseController,
@@ -66,6 +68,7 @@ use super::{InputError, OutputError, SourceDeviceCompatible, SourceDriver, Sourc
 /// List of available drivers
 #[derive(Clone, Debug)]
 pub enum DriverType {
+    AcerAtlas,
     AyaneoHaptics,
     Blocked,
     DualSense,
@@ -95,6 +98,7 @@ pub enum DriverType {
 /// [HidRawDevice] represents an input device using the hidraw subsystem.
 #[derive(Debug)]
 pub enum HidRawDevice {
+    AcerAtlas(SourceDriver<AcerAtlas>),
     AyaneoHaptics(SourceDriver<AyaneoHaptics>),
     Blocked(SourceDriver<BlockedHidrawDevice>),
     DualSense(SourceDriver<DualSenseController>),
@@ -124,6 +128,7 @@ pub enum HidRawDevice {
 impl SourceDeviceCompatible for HidRawDevice {
     fn get_device_ref(&self) -> DeviceInfoRef<'_> {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.info_ref(),
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.info_ref(),
             HidRawDevice::Blocked(source_driver) => source_driver.info_ref(),
             HidRawDevice::DualSense(source_driver) => source_driver.info_ref(),
@@ -153,6 +158,7 @@ impl SourceDeviceCompatible for HidRawDevice {
 
     fn get_id(&self) -> String {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.get_id(),
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_id(),
             HidRawDevice::Blocked(source_driver) => source_driver.get_id(),
             HidRawDevice::DualSense(source_driver) => source_driver.get_id(),
@@ -182,6 +188,7 @@ impl SourceDeviceCompatible for HidRawDevice {
 
     fn client(&self) -> super::client::SourceDeviceClient {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.client(),
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.client(),
             HidRawDevice::Blocked(source_driver) => source_driver.client(),
             HidRawDevice::DualSense(source_driver) => source_driver.client(),
@@ -211,6 +218,7 @@ impl SourceDeviceCompatible for HidRawDevice {
 
     async fn run(self) -> Result<(), Box<dyn Error>> {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.run().await,
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.run().await,
             HidRawDevice::Blocked(source_driver) => source_driver.run().await,
             HidRawDevice::DualSense(source_driver) => source_driver.run().await,
@@ -240,6 +248,7 @@ impl SourceDeviceCompatible for HidRawDevice {
 
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::Blocked(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::DualSense(source_driver) => source_driver.get_capabilities(),
@@ -269,6 +278,7 @@ impl SourceDeviceCompatible for HidRawDevice {
 
     fn get_output_capabilities(&self) -> Result<Vec<OutputCapability>, OutputError> {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::Blocked(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::DualSense(source_driver) => source_driver.get_output_capabilities(),
@@ -308,6 +318,7 @@ impl SourceDeviceCompatible for HidRawDevice {
 
     fn get_device_path(&self) -> String {
         match self {
+            HidRawDevice::AcerAtlas(source_driver) => source_driver.get_device_path(),
             HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_device_path(),
             HidRawDevice::Blocked(source_driver) => source_driver.get_device_path(),
             HidRawDevice::DualSense(source_driver) => source_driver.get_device_path(),
@@ -345,6 +356,21 @@ impl HidRawDevice {
         driver_type: DriverType,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         match driver_type {
+            DriverType::AcerAtlas => {
+                let device = AcerAtlas::new(device_info.clone())?;
+                let options = SourceDriverOptions {
+                    poll_rate: Duration::from_millis(0),
+                    buffer_size: 1024,
+                };
+                let source_device = SourceDriver::new_with_options(
+                    composite_device,
+                    device,
+                    device_info.into(),
+                    options,
+                    conf,
+                );
+                Ok(Self::AcerAtlas(source_device))
+            }
             DriverType::Generic => {
                 // A capability map is required to use the generic driver
                 let Some(source_conf) = conf.as_ref() else {
@@ -718,6 +744,18 @@ impl HidRawDevice {
         let vid = device.id_vendor();
         let pid = device.id_product();
         let iid = device.interface_number();
+
+        if vid == drivers::acer_atlas::VID
+            && pid == drivers::acer_atlas::PID
+            && [
+                drivers::acer_atlas::BUTTON_INTERFACE,
+                drivers::acer_atlas::MENU_INTERFACE,
+            ]
+            .contains(&iid)
+        {
+            log::info!("Detected Acer Atlas controller interface {iid}");
+            return Some(DriverType::AcerAtlas);
+        }
 
         // AYANEO DirectInput controller haptics
         if vid == ayaneo_haptics::VID && pid == ayaneo_haptics::PID {
