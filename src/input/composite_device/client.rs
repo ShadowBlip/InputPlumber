@@ -9,6 +9,7 @@ use crate::config::CompositeDeviceConfig;
 use crate::input::event::native::NativeEvent;
 use crate::input::info::DeviceInfo;
 use crate::input::output_capability::OutputCapability;
+use crate::input::source::hidraw::DriverType;
 use crate::input::target::client::TargetDeviceClient;
 use crate::input::target::TargetDeviceTypeId;
 use crate::input::{capability::Capability, event::Event, output_event::OutputEvent};
@@ -290,9 +291,13 @@ impl CompositeDeviceClient {
     }
 
     /// Add the given source device to the composite device
-    pub async fn add_source_device(&self, device: DeviceInfo) -> Result<(), ClientError> {
+    pub async fn add_source_device(
+        &self,
+        device: DeviceInfo,
+        driver_type: Option<DriverType>,
+    ) -> Result<(), ClientError> {
         self.tx
-            .send(CompositeCommand::SourceDeviceAdded(device))
+            .send(CompositeCommand::SourceDeviceAdded(device, driver_type))
             .await?;
         Ok(())
     }

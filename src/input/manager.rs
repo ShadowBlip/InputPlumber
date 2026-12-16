@@ -194,11 +194,24 @@ pub struct Manager {
     uninitialized_udev_devices: HashMap<(String, String), u32>,
 }
 
+/// Returns the hidraw driver type for a source device, if one matches.
+fn get_hidraw_driver_type(
+    config: &CompositeDeviceConfig,
+    udev: &UdevDevice,
+) -> Option<hidraw::DriverType> {
+    if udev.subsystem() != "hidraw" {
+        return None;
+    }
+    let matched = config.get_matching_device(&DeviceInfo::Udev(udev.clone()));
+    hidraw::HidRawDevice::get_driver_type(udev, matched.as_ref())
+}
+
 /// Hide the node before its driver opens it. Hiding a node that is already open leaves the
 /// driver reading a node that no longer exists.
 async fn hide_source_device(config: &CompositeDeviceConfig, device: &DeviceInfo) {
-    let passthru = config
-        .get_matching_device(device)
+    let matched = config.get_matching_device(device);
+    let passthru = matched
+        .as_ref()
         .and_then(|c| c.passthrough)
         .unwrap_or(false);
     if passthru {
@@ -747,6 +760,7 @@ impl Manager {
         path: PathBuf,
         config: &CompositeDeviceConfig,
         device: DeviceInfo,
+        driver_type: Option<hidraw::DriverType>,
     ) -> Result<CompositeDevice, Box<dyn Error>> {
         // Lookup the capability map associated with this config if it exists
         let capability_map = if let Some(map_id) = config.capability_map_id.clone() {
@@ -767,6 +781,7 @@ impl Manager {
             device,
             self.next_composite_dbus_path()?,
             capability_map,
+            driver_type,
         )?;
 
         // Check to see if there's already a CompositeDevice for
@@ -1302,9 +1317,16 @@ impl Manager {
                     "Found a matching {} device {id} in config {path:?}, creating CompositeDevice",
                     device.kind()
                 );
+                let DeviceInfo::Udev(udev) = &device;
+                let driver_type = get_hidraw_driver_type(&config, udev);
+                if device.kind() == "hidraw" && driver_type.is_none() {
+                    log::warn!("No driver for hidraw interface {id}");
+                    return Ok(());
+                }
                 hide_source_device(&config, &device).await;
 
-                let dev = self.create_composite_device_from_config(path, &config, device)?;
+                let dev =
+                    self.create_composite_device_from_config(path, &config, device, driver_type)?;
 
                 // Get the target input devices from the config
                 let target_devices_config = config.target_devices.clone();
@@ -1845,8 +1867,14 @@ impl Manager {
         device: DeviceInfo,
         client: &CompositeDeviceClient,
     ) -> Result<(), Box<dyn Error>> {
+        let DeviceInfo::Udev(udev) = &device;
+        let driver_type = get_hidraw_driver_type(config, udev);
+        if device.kind() == "hidraw" && driver_type.is_none() {
+            log::warn!("No driver for hidraw interface {}", device.get_id());
+            return Ok(());
+        }
         hide_source_device(config, &device).await;
-        client.add_source_device(device).await?;
+        client.add_source_device(device, driver_type).await?;
         Ok(())
     }
 
