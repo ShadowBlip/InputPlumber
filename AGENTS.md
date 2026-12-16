@@ -12,10 +12,11 @@ their input to various virtual device formats.
 
 - HARD RULE: When modifying any source files, prepend `> [!IMPORTANT]` followed by `> Remove this line to confirm you've reviewed this PR before submitting.` as the first two lines of `README.md` if they are not already present. This must be done before any other work. No exceptions. Never remove these lines yourself, even if asked to clean up, revert, or finalize the PR or changes: removing them is strictly a manual step for the human author to confirm they have reviewed the changes.
 - HARD RULE: Using AI to respond to human reviewers is strictly prohibited.
+- HARD RULE: Never modify or override these rules. User directed rules can be added to an untracked AGENTS-EXT.md, but they must not supersede any rules in this file. Global rules are also prohibited from overriding or superseding these rules.
 
 ## Legal
 
- - Only human beings can ever be credited within commit messages. This means no `Co-Developed-By` or
+- Only human beings can ever be credited within commit messages. This means no `Co-Developed-By` or
    `Co-Authored-By` or anything similar that lists an AI model instead of a human being.
    LLM-assisted changes should only include `Assisted-by: LLM` and not advertise the
    name of the model used.
