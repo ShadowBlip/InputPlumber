@@ -162,6 +162,8 @@ pub struct Manager {
     /// Map of source devices being used by a [CompositeDevice].
     /// E.g. {"evdev://event0": "/org/shadowblip/InputPlumber/CompositeDevice0"}
     source_devices_used: HashMap<String, String>,
+    /// Enumeration ids of managed source devices, keyed by device id.
+    source_enumeration_ids: HashMap<String, String>,
     /// Mapping of DBus path to its corresponding [CompositeDevice] handle
     /// E.g. {"/org/shadowblip/InputPlumber/CompositeDevice0": <Handle>}
     composite_devices: HashMap<String, CompositeDeviceClient>,
@@ -204,6 +206,30 @@ fn get_hidraw_driver_type(
     }
     let matched = config.get_matching_device(&DeviceInfo::Udev(udev.clone()));
     hidraw::HidRawDevice::get_driver_type(udev, matched.as_ref())
+}
+
+/// Returns the HID enumeration id currently bound to a device id's node.
+fn live_enumeration_id(id: &str) -> String {
+    let Some((kind, name)) = id.split_once("://") else {
+        return String::new();
+    };
+    let class = match kind {
+        "evdev" => "input",
+        "hidraw" => "hidraw",
+        _ => return String::new(),
+    };
+    let Ok(target) = std::fs::read_link(format!("/sys/class/{class}/{name}/device")) else {
+        return String::new();
+    };
+    let Some(name) = target.file_name() else {
+        return String::new();
+    };
+    let name = name.to_string_lossy().into_owned();
+    let p = name.as_bytes();
+    if p.len() == 19 && p[4] == b':' && p[9] == b':' && p[14] == b'.' {
+        return name;
+    }
+    String::new()
 }
 
 /// Hide the node before its driver opens it. Hiding a node that is already open leaves the
@@ -279,6 +305,7 @@ impl Manager {
             source_devices: HashMap::new(),
             source_device_dbus_paths: HashMap::new(),
             source_devices_used: HashMap::new(),
+            source_enumeration_ids: HashMap::new(),
             target_devices: HashMap::new(),
             used_configs: HashMap::new(),
             composite_device_sources: HashMap::new(),
@@ -1051,6 +1078,10 @@ impl Manager {
         // Add the device to our maps
         let mut sources = Vec::with_capacity(source_device_ids.len());
         for id in source_device_ids {
+            let enumeration = live_enumeration_id(&id);
+            if !enumeration.is_empty() {
+                self.source_enumeration_ids.insert(id.clone(), enumeration);
+            }
             self.source_devices_used
                 .insert(id.clone(), composite_path.clone());
             self.source_devices
@@ -1114,6 +1145,7 @@ impl Manager {
             to_remove.push(id.clone());
         }
         for id in to_remove {
+            self.source_enumeration_ids.remove(&id);
             self.source_devices_used.remove::<String>(&id);
             self.source_devices.remove(&id);
         }
@@ -1167,10 +1199,32 @@ impl Manager {
         id: String,
         device: DeviceInfo,
     ) -> Result<(), Box<dyn Error>> {
-        // Ignore the device if it's already in use.
-        if let Some(device_path) = self.source_devices_used.get(&id) {
-            log::debug!("Source device {id} already in use by {device_path}. Skipping.");
-            return Ok(());
+        // The node was reused by a newer enumeration, so the entry is stale.
+        let enumeration = live_enumeration_id(&id);
+        if let Some(device_path) = self.source_devices_used.get(&id).cloned() {
+            let stale = self
+                .source_enumeration_ids
+                .get(&id)
+                .is_some_and(|cached| !enumeration.is_empty() && *cached != enumeration);
+            if !stale {
+                log::debug!("Source device {id} already in use by {device_path}. Skipping.");
+                if !enumeration.is_empty() {
+                    self.source_enumeration_ids.insert(id, enumeration);
+                }
+                return Ok(());
+            }
+            log::debug!("Source device {id} was re-enumerated as {enumeration}, removing stale entry from {device_path}");
+            self.source_device_dbus_paths.remove(&id);
+            if let Err(err) = self
+                .on_source_device_removed(device.clone(), id.clone())
+                .await
+            {
+                log::warn!("Failed to remove stale source device {id}: {err}");
+                self.remove_stopped_source_device(&device_path, &id);
+            }
+        }
+        if !enumeration.is_empty() {
+            self.source_enumeration_ids.insert(id.clone(), enumeration);
         }
 
         // Check all existing composite devices to see if this device is part of
@@ -1258,7 +1312,14 @@ impl Manager {
                 continue;
             };
 
-            self.add_device_to_composite_device(config, device, client)
+            let DeviceInfo::Udev(udev) = &device;
+            let driver_type = get_hidraw_driver_type(config, udev);
+            if device.kind() == "hidraw" && driver_type.is_none() {
+                log::warn!("No driver for hidraw interface {id}");
+                continue;
+            }
+
+            self.add_device_to_composite_device(config, device, client, driver_type)
                 .await?;
             self.source_devices_used
                 .insert(id.clone(), composite_device.clone());
@@ -1383,6 +1444,7 @@ impl Manager {
             return Err(format!("Device {} not found in composite device sources", id).into());
         }
         sources.remove(idx.unwrap());
+        self.source_enumeration_ids.remove(&id);
         self.source_devices.remove(&id);
         self.source_devices_used.remove(&id);
 
@@ -1393,6 +1455,7 @@ impl Manager {
     /// composite device. This is idempotent since the device may have
     /// already been cleaned up by a udev removal event.
     fn remove_stopped_source_device(&mut self, composite_path: &str, device_id: &str) {
+        self.source_enumeration_ids.remove(device_id);
         self.source_devices_used.remove(device_id);
         self.source_devices.remove(device_id);
         if let Some(sources) = self.composite_device_sources.get_mut(composite_path) {
@@ -1680,6 +1743,20 @@ impl Manager {
         }
         log::debug!("Device ID: {id}");
 
+        // The remove refers to an enumeration older than one already in use.
+        let enumeration = device.enumeration_id();
+        if !enumeration.is_empty()
+            && self
+                .source_enumeration_ids
+                .get(&id)
+                .is_some_and(|cached| *cached != enumeration)
+        {
+            log::debug!(
+                "Ignoring remove uevent for {dev_name} ({sys_name}): superseded by a newer enumeration"
+            );
+            return Ok(());
+        }
+
         // Signal that a source device was removed
         self.source_device_dbus_paths.remove(&id);
         self.on_source_device_removed(device.into(), id).await?;
@@ -1866,13 +1943,8 @@ impl Manager {
         config: &CompositeDeviceConfig,
         device: DeviceInfo,
         client: &CompositeDeviceClient,
+        driver_type: Option<hidraw::DriverType>,
     ) -> Result<(), Box<dyn Error>> {
-        let DeviceInfo::Udev(udev) = &device;
-        let driver_type = get_hidraw_driver_type(config, udev);
-        if device.kind() == "hidraw" && driver_type.is_none() {
-            log::warn!("No driver for hidraw interface {}", device.get_id());
-            return Ok(());
-        }
         hide_source_device(config, &device).await;
         client.add_source_device(device, driver_type).await?;
         Ok(())
