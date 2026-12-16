@@ -242,7 +242,18 @@
             "KeyRed",
             "KeyGreen",
             "KeyYellow",
-            "KeyBlue"
+            "KeyBlue",
+            "KeyContextMenu",
+            "KeyFastForward",
+            "KeyFavorites",
+            "KeyMediaTopMenu",
+            "KeyMenu",
+            "KeyPauseCD",
+            "KeyPauseRecord",
+            "KeyPlayCD",
+            "KeyRewind",
+            "KeySetup",
+            "KeyStopRecord"
           ]
         },
         "mouse": {
