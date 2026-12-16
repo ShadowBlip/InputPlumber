@@ -7,7 +7,7 @@ use std::{
 };
 
 use ::procfs::CpuInfo;
-use ::udev::MonitorBuilder;
+use ::udev::{Enumerator, MonitorBuilder};
 use mio::{Events, Interest, Poll, Token};
 use thiserror::Error;
 use tokio::{
@@ -208,6 +208,32 @@ fn bluetooth_address(device: &DeviceInfo) -> Option<String> {
     }
     let uniq = udev.get_property_from_tree("HID_UNIQ")?;
     (!uniq.is_empty()).then_some(uniq)
+}
+
+/// Returns unused device nodes under the same HID parent as `device`.
+fn find_hid_siblings(
+    device: &UdevDevice,
+    used: &HashMap<String, String>,
+) -> Option<Vec<UdevDevice>> {
+    let hid_parent = device
+        .get_device()
+        .ok()?
+        .parent_with_subsystem("hid")
+        .ok()
+        .flatten()?;
+    let mut enumerator = Enumerator::new().ok()?;
+    enumerator.match_parent(&hid_parent).ok()?;
+    let siblings: Vec<UdevDevice> = enumerator
+        .scan_devices()
+        .ok()?
+        .filter(|dev| dev.devnode().is_some())
+        .map(UdevDevice::from)
+        .filter(|dev| !used.contains_key(&dev.get_id()))
+        .collect();
+    if siblings.is_empty() {
+        return None;
+    }
+    Some(siblings)
 }
 
 /// Returns the hidraw driver type for a source device, if one matches.
@@ -1419,6 +1445,7 @@ impl Manager {
                     log::warn!("No driver for hidraw interface {id}");
                     return Ok(());
                 }
+                let udev = udev.clone();
                 hide_source_device(&config, &device).await;
 
                 let dev =
@@ -1438,6 +1465,18 @@ impl Manager {
                 .await?;
                 if let Some(addr) = bt_addr {
                     self.composite_bluetooth_addrs.insert(composite_path, addr);
+                }
+
+                // Hiding an event node only re-triggers its input parent, so send any
+                // unused sibling nodes under its HID parent through discovery again.
+                if let Some(siblings) = find_hid_siblings(&udev, &self.source_devices_used) {
+                    log::debug!("Rediscovering {} unused HID sibling(s)", siblings.len());
+                    let tx = self.tx.clone();
+                    tokio::task::spawn(async move {
+                        if let Err(e) = Manager::discover_devices(&tx, siblings).await {
+                            log::error!("Failed to rediscover HID siblings: {e:?}");
+                        }
+                    });
                 }
 
                 return Ok(());
