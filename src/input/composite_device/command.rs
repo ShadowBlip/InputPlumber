@@ -10,6 +10,7 @@ use crate::{
         info::DeviceInfo,
         output_capability::OutputCapability,
         output_event::OutputEvent,
+        source::hidraw::DriverType,
         target::{client::TargetDeviceClient, TargetDeviceTypeId},
     },
 };
@@ -49,7 +50,7 @@ pub enum CompositeCommand {
     GetFilterableEvents(mpsc::Sender<HashMap<String, Vec<Capability>>>),
     GetForceFeedbackEnabled(mpsc::Sender<bool>),
     SetForceFeedbackEnabled(bool),
-    SourceDeviceAdded(DeviceInfo),
+    SourceDeviceAdded(DeviceInfo, Option<DriverType>),
     SourceDeviceRemoved(DeviceInfo),
     SourceDeviceStopped(DeviceInfo),
     #[allow(dead_code)]

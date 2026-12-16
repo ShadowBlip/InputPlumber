@@ -64,11 +64,13 @@ use self::{
 use super::{InputError, OutputError, SourceDeviceCompatible, SourceDriver, SourceDriverOptions};
 
 /// List of available drivers
-enum DriverType {
+#[derive(Clone, Debug)]
+pub enum DriverType {
     AyaneoHaptics,
     Blocked,
     DualSense,
     Fts3528Touchscreen,
+    Generic,
     GpdMacroKeyboard,
     GpdTouchpad2023,
     GpdTouchpad2024,
@@ -84,7 +86,6 @@ enum DriverType {
     OxpHid,
     RogAlly,
     SteamDeck,
-    Unknown,
     Vader4Pro,
     Ultimate2,
     XpadUhid,
@@ -336,19 +337,15 @@ impl SourceDeviceCompatible for HidRawDevice {
 }
 
 impl HidRawDevice {
-    /// Create a new [HidRawDevice] associated with the given device and
-    /// composite device. The appropriate driver will be selected based on
-    /// the provided device.
+    /// Create a new [HidRawDevice] with the given [DriverType].
     pub fn new(
         device_info: UdevDevice,
         composite_device: CompositeDeviceClient,
         conf: Option<config::SourceDevice>,
+        driver_type: DriverType,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let is_blocked = conf.as_ref().and_then(|c| c.blocked).unwrap_or(false);
-        let driver_type = HidRawDevice::get_driver_type(&device_info, is_blocked);
-
         match driver_type {
-            DriverType::Unknown => {
+            DriverType::Generic => {
                 // A capability map is required to use the generic driver
                 let Some(source_conf) = conf.as_ref() else {
                     return Err(
@@ -707,11 +704,16 @@ impl HidRawDevice {
         }
     }
 
-    /// Return the driver type for the given vendor and product
-    fn get_driver_type(device: &UdevDevice, is_blocked: bool) -> DriverType {
+    /// Return the driver type for this hidraw interface. Returns None if no
+    /// driver or capability map matches.
+    pub fn get_driver_type(
+        device: &UdevDevice,
+        conf: Option<&config::SourceDevice>,
+    ) -> Option<DriverType> {
         log::debug!("Finding driver for interface: {:?}", device);
+        let is_blocked = conf.and_then(|c| c.blocked).unwrap_or(false);
         if is_blocked {
-            return DriverType::Blocked;
+            return Some(DriverType::Blocked);
         }
         let vid = device.id_vendor();
         let pid = device.id_product();
@@ -720,13 +722,13 @@ impl HidRawDevice {
         // AYANEO DirectInput controller haptics
         if vid == ayaneo_haptics::VID && pid == ayaneo_haptics::PID {
             log::info!("Detected AYANEO DirectInput haptics");
-            return DriverType::AyaneoHaptics;
+            return Some(DriverType::AyaneoHaptics);
         }
 
         // Sony DualSense
         if vid == dualsense::VID && dualsense::PIDS.contains(&pid) {
             log::info!("Detected Sony DualSense");
-            return DriverType::DualSense;
+            return Some(DriverType::DualSense);
         }
 
         // Steam Deck
@@ -734,7 +736,7 @@ impl HidRawDevice {
             && pid == drivers::steam_deck::ProductId::SteamDeck.to_u16()
         {
             log::info!("Detected Steam Deck");
-            return DriverType::SteamDeck;
+            return Some(DriverType::SteamDeck);
         }
 
         // Legion Go
@@ -743,7 +745,7 @@ impl HidRawDevice {
             && iid == drivers::legion_go::GP_IID
         {
             log::info!("Detected Legion Go Controller");
-            return DriverType::LegionGo;
+            return Some(DriverType::LegionGo);
         }
 
         // Legion Go 2
@@ -752,7 +754,7 @@ impl HidRawDevice {
             && iid == drivers::legion_go::GP_IID
         {
             log::info!("Detected Legion Go 2 Controller");
-            return DriverType::LegionGo2;
+            return Some(DriverType::LegionGo2);
         }
 
         // Legion Go Touchpad
@@ -762,7 +764,7 @@ impl HidRawDevice {
             && iid == drivers::legion_go::TP_IID
         {
             log::info!("Detected Legion Go Touchpad");
-            return DriverType::LegionGoTouchpad;
+            return Some(DriverType::LegionGoTouchpad);
         }
 
         // Legion Go S IMU
@@ -771,7 +773,7 @@ impl HidRawDevice {
             && iid == drivers::legion_go_s::IMU_IID
         {
             log::info!("Detected Legion Go S IMU");
-            return DriverType::LegionGoSImu;
+            return Some(DriverType::LegionGoSImu);
         }
 
         // Legion Go S Touchpad
@@ -780,7 +782,7 @@ impl HidRawDevice {
             && iid == drivers::legion_go_s::TP_IID
         {
             log::info!("Detected Legion Go S Touchpad");
-            return DriverType::LegionGoSTouchpad;
+            return Some(DriverType::LegionGoSTouchpad);
         }
 
         // Legion Go S XInput
@@ -789,14 +791,14 @@ impl HidRawDevice {
             && iid == drivers::legion_go_s::GP_IID
         {
             log::info!("Detected Legion Go S Controller");
-            return DriverType::LegionGoSXInput;
+            return Some(DriverType::LegionGoSXInput);
         }
 
         // MSI Claw Dinput
         if vid == drivers::msi_claw::VID && pid == drivers::msi_claw::PID {
             log::info!("Detected MSI Claw");
 
-            return DriverType::MsiClaw;
+            return Some(DriverType::MsiClaw);
         }
 
         // OrangePi NEO. The GPD Win Mini (2024+) touchpad shares the same
@@ -807,19 +809,19 @@ impl HidRawDevice {
         {
             log::info!("Detected OrangePi NEO Touchpad");
 
-            return DriverType::OrangePiNeoTouchpad;
+            return Some(DriverType::OrangePiNeoTouchpad);
         }
 
         // FTS3528 Touchscreen
         if vid == drivers::fts3528::driver::VID && pid == drivers::fts3528::driver::PID {
             log::info!("Detected FTS3528 Touchscreen");
-            return DriverType::Fts3528Touchscreen;
+            return Some(DriverType::Fts3528Touchscreen);
         }
 
         // Rog Ally
         if vid == drivers::rog_ally::VID && drivers::rog_ally::PIDS.contains(&pid) {
             log::info!("Detected ROG Ally");
-            return DriverType::RogAlly;
+            return Some(DriverType::RogAlly);
         }
 
         // XpadUhid
@@ -828,14 +830,14 @@ impl HidRawDevice {
             let syspath = device.syspath();
             if syspath.contains("uhid") {
                 log::info!("Detected UHID XPAD");
-                return DriverType::XpadUhid;
+                return Some(DriverType::XpadUhid);
             }
         }
 
         // Horipad Steam Controller
         if vid == drivers::horipad_steam::VID && drivers::horipad_steam::PIDS.contains(&pid) {
             log::info!("Detected Horipad Steam Controller");
-            return DriverType::HoripadSteam;
+            return Some(DriverType::HoripadSteam);
         }
 
         // Flydigi Vader 4 Pro
@@ -843,7 +845,7 @@ impl HidRawDevice {
             && pid == drivers::flydigi_vader_4_pro::driver::PID
         {
             log::info!("Detected Flydigi Vader 4 Pro");
-            return DriverType::Vader4Pro;
+            return Some(DriverType::Vader4Pro);
         }
 
         // Zotac Zone
@@ -851,13 +853,13 @@ impl HidRawDevice {
             && drivers::zotac_zone::driver::PIDS.contains(&pid)
         {
             log::info!("Detected ZOTAC Zone");
-            return DriverType::ZotacZone;
+            return Some(DriverType::ZotacZone);
         }
 
         // OXP X1 HID Controller
         if vid == drivers::oxp_hid::VID && pid == drivers::oxp_hid::PID {
             log::info!("Detected OXP X1 HID controller");
-            return DriverType::OxpHid;
+            return Some(DriverType::OxpHid);
         }
 
         // GPD Win Mini (2023)
@@ -866,7 +868,7 @@ impl HidRawDevice {
             && iid == drivers::gpd_device::TOUCHPAD_2023_IID
         {
             log::info!("Detected GPD Win Mini Touchpad (2023)");
-            return DriverType::GpdTouchpad2023;
+            return Some(DriverType::GpdTouchpad2023);
         }
 
         // GPD Win Mini (2024+). Shares VID/PID with the Orange Pi Neo, so it
@@ -878,7 +880,7 @@ impl HidRawDevice {
                 .starts_with(drivers::gpd_device::TOUCHPAD_2024_DEVICE_NAME_PREFIX)
         {
             log::info!("Detected GPD Win Mini Touchpad (2024)");
-            return DriverType::GpdTouchpad2024;
+            return Some(DriverType::GpdTouchpad2024);
         }
 
         if vid == drivers::gpd_device::macro_keyboard_driver::VID
@@ -886,17 +888,22 @@ impl HidRawDevice {
             && iid == drivers::gpd_device::macro_keyboard_driver::IID
         {
             log::info!("Detected GPD Win Mini Macro keyboard");
-            return DriverType::GpdMacroKeyboard;
+            return Some(DriverType::GpdMacroKeyboard);
         }
 
         if vid == drivers::ultimate_2::VID && pid == drivers::ultimate_2::PID {
             log::info!("Detected 8BitDo Ultimate 2 Gamepad");
-            return DriverType::Ultimate2;
+            return Some(DriverType::Ultimate2);
         }
 
-        // Unknown
-        log::warn!("No driver for hidraw interface found. VID: {vid}, PID: {pid}");
-        DriverType::Unknown
+        // The generic driver handles the interface when the config provides a
+        // capability map that exists.
+        let map_id = conf?.capability_map_id.as_ref()?;
+        let mappings = load_capability_mappings();
+        if matches!(mappings.get(map_id), Some(CapabilityMapConfig::V2(_))) {
+            return Some(DriverType::Generic);
+        }
+        None
     }
 }
 

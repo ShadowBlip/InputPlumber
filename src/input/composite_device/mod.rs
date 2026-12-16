@@ -42,8 +42,8 @@ use crate::{
         output_capability::OutputCapability,
         output_event::UinputOutputEvent,
         source::{
-            evdev::EventDevice, hidraw::HidRawDevice, iio::IioDevice, led::LedDevice,
-            tty::TtyDevice, SourceDevice,
+            evdev::EventDevice, hidraw::DriverType, hidraw::HidRawDevice, iio::IioDevice,
+            led::LedDevice, tty::TtyDevice, SourceDevice,
         },
         target::TargetDeviceTypeId,
     },
@@ -204,6 +204,7 @@ impl CompositeDevice {
         device_info: DeviceInfo,
         dbus_path: String,
         capability_map: Option<CapabilityMapConfig>,
+        driver_type: Option<DriverType>,
     ) -> Result<Self, Box<dyn Error>> {
         log::info!("Creating CompositeDevice with config: {}", config.name);
         let (tx, rx) = mpsc::channel(BUFFER_SIZE);
@@ -288,7 +289,7 @@ impl CompositeDevice {
             }
         }
 
-        if let Err(e) = device.add_source_device(device_info) {
+        if let Err(e) = device.add_source_device(device_info, driver_type) {
             return Err(e.to_string().into());
         }
 
@@ -397,9 +398,9 @@ impl CompositeDevice {
                             log::error!("Failed to send dbus device paths: {:?}", e);
                         }
                     }
-                    CompositeCommand::SourceDeviceAdded(device) => {
+                    CompositeCommand::SourceDeviceAdded(device, driver_type) => {
                         let id = device.get_id();
-                        if let Err(e) = self.on_source_device_added(device).await {
+                        if let Err(e) = self.on_source_device_added(device, driver_type).await {
                             log::error!("Failed to add source device: {e:?}");
                             // Notify the manager so it can free the config entry
                             // this source device was holding
@@ -1618,12 +1619,16 @@ impl CompositeDevice {
     }
 
     /// Executed whenever a source device is added to this [CompositeDevice].
-    async fn on_source_device_added(&mut self, device: DeviceInfo) -> Result<(), Box<dyn Error>> {
-        if let Err(e) = self.add_source_device(device.clone()) {
+    async fn on_source_device_added(
+        &mut self,
+        device: DeviceInfo,
+        driver_type: Option<DriverType>,
+    ) -> Result<(), Box<dyn Error>> {
+        if let Err(e) = self.add_source_device(device.clone(), driver_type.clone()) {
             // A process that opened the device before it was hidden keeps using it until it
             // notices the node is gone. Waiting gets the device back, whereas giving up needs a
             // daemon restart.
-            if is_device_in_use(&*e) && self.schedule_source_device_retry(&device) {
+            if is_device_in_use(&*e) && self.schedule_source_device_retry(&device, driver_type) {
                 return Ok(());
             }
             log::error!("add_source_device failed: {:?}", e);
@@ -1644,7 +1649,11 @@ impl CompositeDevice {
 
     /// Asks the composite device to add the given source device again at a later time. Returns
     /// false once the attempts are used up so the caller can report the failure.
-    fn schedule_source_device_retry(&mut self, device: &DeviceInfo) -> bool {
+    fn schedule_source_device_retry(
+        &mut self,
+        device: &DeviceInfo,
+        driver_type: Option<DriverType>,
+    ) -> bool {
         // A suspended composite device stops its source devices and adds them again on resume.
         if !self.targets.get_suspended_devices().is_empty() {
             return false;
@@ -1671,7 +1680,7 @@ impl CompositeDevice {
         let device = device.clone();
         tokio::spawn(async move {
             sleep(DEVICE_RETRY_DELAY).await;
-            if let Err(e) = client.add_source_device(device).await {
+            if let Err(e) = client.add_source_device(device, driver_type).await {
                 log::debug!("Failed to add the source device again: {e:?}");
             }
         });
@@ -1811,6 +1820,7 @@ impl CompositeDevice {
     fn add_source_device(
         &mut self,
         device: DeviceInfo,
+        driver_type: Option<DriverType>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         // Check to see if this source device should be blocked.
         let mut is_blocked = false;
@@ -1839,8 +1849,14 @@ impl CompositeDevice {
                     }
                     "hidraw" => {
                         log::debug!("Adding HIDRAW source device: {:?}", device.name());
-                        let device =
-                            HidRawDevice::new(device, self.client(), source_config.clone())?;
+                        let driver_type = driver_type
+                            .ok_or("No resolved hidraw driver for source device".to_string())?;
+                        let device = HidRawDevice::new(
+                            device,
+                            self.client(),
+                            source_config.clone(),
+                            driver_type,
+                        )?;
                         SourceDevice::HidRaw(device)
                     }
                     "iio" => {
