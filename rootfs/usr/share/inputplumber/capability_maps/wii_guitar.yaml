@@ -1,0 +1,116 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+# Schema version number
+version: 2
+
+# The type of configuration schema
+kind: CapabilityMap
+
+# Name for the device event map
+name: Wii Guitar Attachment
+
+# Unique identifier of the capability mapping
+id: wii_guitar
+
+# List of mapped events
+mapping:
+  - name: Green
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN1
+          value_type: button
+    target_event:
+      gamepad:
+        button: South
+
+  - name: Red
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN2
+          value_type: button
+    target_event:
+      gamepad:
+        button: East
+
+  # Note: InputPlumber's GamepadButton::West maps to Triangle/Y (top face button)
+  # and GamepadButton::North maps to Square/X (left face button).
+  - name: Yellow
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN3
+          value_type: button
+    target_event:
+      gamepad:
+        button: West
+
+  - name: Blue
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN4
+          value_type: button
+    target_event:
+      gamepad:
+        button: North
+
+  - name: Orange
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN5
+          value_type: button
+    target_event:
+      gamepad:
+        button: LeftBumper
+
+  - name: Strum Up
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_DPAD_UP
+          value_type: button
+    target_event:
+      gamepad:
+        button: DPadUp
+
+  - name: Strum Down
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_DPAD_DOWN
+          value_type: button
+    target_event:
+      gamepad:
+        button: DPadDown
+
+  - name: Joystick
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_X
+          value_type: joystick_x
+      - evdev:
+          event_type: ABS
+          event_code: ABS_Y
+          value_type: joystick_y
+          invert: true
+    target_event:
+      gamepad:
+        axis:
+          name: LeftStick
+
+  - name: Whammy Bar
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_HAT1X
+          value_type: trigger
+          # hid-wiimote reports 0..15, while the physical whammy travels 0..10
+          min_value: 0
+          max_value: 10
+    target_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
