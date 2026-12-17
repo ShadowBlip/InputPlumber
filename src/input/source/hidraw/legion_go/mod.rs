@@ -1,5 +1,4 @@
-pub mod go1;
-pub mod go2;
+pub mod gamepad;
 pub mod touchpad;
 
 use crate::{

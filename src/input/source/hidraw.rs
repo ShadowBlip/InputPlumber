@@ -46,8 +46,7 @@ use self::{
         touchpad_2024::GpdTouchpad2024,
     },
     horipad_steam::HoripadSteam,
-    legion_go::go1::LegionGoController,
-    legion_go::go2::LegionGo2Controller,
+    legion_go::gamepad::LegionGoController,
     legion_go_s::{
         imu::LegionGoSImuController, touchpad::LegionGoSTouchpadController,
         xinput::LegionGoSXInputController,
@@ -76,7 +75,6 @@ pub enum DriverType {
     GpdTouchpad2024,
     HoripadSteam,
     LegionGo,
-    LegionGo2,
     LegionGoSImu,
     LegionGoSTouchpad,
     LegionGoSXInput,
@@ -105,7 +103,6 @@ pub enum HidRawDevice {
     GpdTouchpad2024(SourceDriver<GpdTouchpad2024>),
     HoripadSteam(SourceDriver<HoripadSteam>),
     LegionGo(SourceDriver<LegionGoController>),
-    LegionGo2(SourceDriver<LegionGo2Controller>),
     LegionGoSImu(SourceDriver<LegionGoSImuController>),
     LegionGoSTouchpad(SourceDriver<LegionGoSTouchpadController>),
     LegionGoSXInput(SourceDriver<LegionGoSXInputController>),
@@ -134,7 +131,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.info_ref(),
             HidRawDevice::HoripadSteam(source_driver) => source_driver.info_ref(),
             HidRawDevice::LegionGo(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.info_ref(),
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.info_ref(),
             HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.info_ref(),
             HidRawDevice::LegionGoSXInput(source_driver) => source_driver.info_ref(),
@@ -163,7 +159,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_id(),
             HidRawDevice::HoripadSteam(source_driver) => source_driver.get_id(),
             HidRawDevice::LegionGo(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_id(),
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_id(),
             HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.get_id(),
             HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_id(),
@@ -192,7 +187,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.client(),
             HidRawDevice::HoripadSteam(source_driver) => source_driver.client(),
             HidRawDevice::LegionGo(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.client(),
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.client(),
             HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.client(),
             HidRawDevice::LegionGoSXInput(source_driver) => source_driver.client(),
@@ -221,7 +215,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.run().await,
             HidRawDevice::HoripadSteam(source_driver) => source_driver.run().await,
             HidRawDevice::LegionGo(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGo2(source_driver) => source_driver.run().await,
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.run().await,
             HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.run().await,
             HidRawDevice::LegionGoSXInput(source_driver) => source_driver.run().await,
@@ -250,7 +243,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::HoripadSteam(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::LegionGo(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.get_capabilities(),
             HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_capabilities(),
@@ -283,7 +275,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::HoripadSteam(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::LegionGo(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_output_capabilities(),
             HidRawDevice::LegionGoSTouchpad(source_driver) => {
                 source_driver.get_output_capabilities()
@@ -318,7 +309,6 @@ impl SourceDeviceCompatible for HidRawDevice {
             HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_device_path(),
             HidRawDevice::HoripadSteam(source_driver) => source_driver.get_device_path(),
             HidRawDevice::LegionGo(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_device_path(),
             HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_device_path(),
             HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.get_device_path(),
             HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_device_path(),
@@ -438,21 +428,6 @@ impl HidRawDevice {
                     conf,
                 );
                 Ok(Self::LegionGo(source_device))
-            }
-            DriverType::LegionGo2 => {
-                let options = SourceDriverOptions {
-                    poll_rate: Duration::from_millis(0),
-                    buffer_size: 2048,
-                };
-                let device = LegionGo2Controller::new(device_info.clone())?;
-                let source_device = SourceDriver::new_with_options(
-                    composite_device,
-                    device,
-                    device_info.into(),
-                    options,
-                    conf,
-                );
-                Ok(Self::LegionGo2(source_device))
             }
             DriverType::LegionGoSImu => {
                 let options = SourceDriverOptions {
@@ -739,22 +714,14 @@ impl HidRawDevice {
             return Some(DriverType::SteamDeck);
         }
 
-        // Legion Go
+        // Legion Go (Gen 1 + Gen 2 share the gamepad interface)
         if vid == drivers::legion_go::VID
-            && drivers::legion_go::GO1_PIDS.contains(&pid)
+            && (drivers::legion_go::GO1_PIDS.contains(&pid)
+                || drivers::legion_go::GO2_PIDS.contains(&pid))
             && iid == drivers::legion_go::GP_IID
         {
             log::info!("Detected Legion Go Controller");
             return Some(DriverType::LegionGo);
-        }
-
-        // Legion Go 2
-        if vid == drivers::legion_go::VID
-            && drivers::legion_go::GO2_PIDS.contains(&pid)
-            && iid == drivers::legion_go::GP_IID
-        {
-            log::info!("Detected Legion Go 2 Controller");
-            return Some(DriverType::LegionGo2);
         }
 
         // Legion Go Touchpad
