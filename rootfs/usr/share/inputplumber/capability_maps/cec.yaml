@@ -13,6 +13,12 @@ mapping:
     target_event:
       gamepad:
         button: South
+  - name: Ok (enter key)
+    source_events:
+      - keyboard: KeyEnter
+    target_event:
+      gamepad:
+        button: South
   - name: Exit
     source_events:
       - keyboard: KeyExit
@@ -25,12 +31,55 @@ mapping:
     target_event:
       gamepad:
         button: Guide
+  - name: Guide (contents menu)
+    source_events:
+      - keyboard: KeyMenu
+    target_event:
+      gamepad:
+        button: Guide
   - name: QAM
     source_events:
       - keyboard: KeyInfo
     target_event:
       gamepad:
         button: QuickAccess
+
+  - name: Play
+    source_events:
+      - keyboard: KeyPlayCD
+    target_event:
+      gamepad:
+        button: Start
+  - name: Pause
+    source_events:
+      - keyboard: KeyPauseCD
+    target_event:
+      gamepad:
+        button: Select
+  - name: Rewind
+    source_events:
+      - keyboard: KeyRewind
+    target_event:
+      gamepad:
+        button: LeftBumper
+  - name: Fast forward
+    source_events:
+      - keyboard: KeyFastForward
+    target_event:
+      gamepad:
+        button: RightBumper
+  - name: Guide (setup menu)
+    source_events:
+      - keyboard: KeySetup
+    target_event:
+      gamepad:
+        button: Guide
+  - name: Guide (media top menu)
+    source_events:
+      - keyboard: KeyMediaTopMenu
+    target_event:
+      gamepad:
+        button: Guide
 
   - name: Up
     source_events:
