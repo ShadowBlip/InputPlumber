@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::{error::Error, fmt::Debug};
 
 use crate::{
-    drivers::legion_go::{event, go_touchpad_driver::Driver},
+    drivers::legion_go::{event, touchpad_driver::Driver},
     input::{
         capability::{Capability, Gamepad, GamepadTrigger, Touch, TouchButton, Touchpad},
         event::native::NativeEvent,

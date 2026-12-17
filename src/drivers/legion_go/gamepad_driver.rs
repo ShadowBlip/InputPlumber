@@ -3,24 +3,57 @@ use std::{error::Error, ffi::CString};
 use hidapi::HidDevice;
 use packed_struct::PackedStruct;
 
+use crate::drivers::legion_go::{default_event_filter, hid_lenovo_go_filter};
 use crate::udev::device::UdevDevice;
 
 use super::{
     event::{
-        AxisEvent, BinaryInput, Event, GamepadButtonEvent, JoyAxisInput, MouseWheelInput,
-        TriggerEvent, TriggerInput,
+        AxisEvent, BinaryInput, Event, GamepadButtonEvent, ImuAxisInput, JoyAxisInput,
+        MouseWheelInput, TriggerEvent, TriggerInput,
     },
-    hid_report::{GamepadMode, XInputDataReport},
-    GO1_PIDS, GP_IID, TIMEOUT, VID, XINPUT_COMMAND_ID, XINPUT_DATA, XINPUT_PACKET_SIZE,
+    hid_report::{ConnectedState, GamepadMode, XInputDataReport},
+    GO1_PIDS, GO2_PIDS, GP_IID, TIMEOUT, VID, XINPUT_COMMAND_ID, XINPUT_DATA, XINPUT_PACKET_SIZE,
 };
+
+/// Legion Go hardware generation
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegionGoGen {
+    /// Legion Go console with the original controllers (Go 1 PIDs).
+    Gen1Legacy,
+    /// Legion Go console updated with new controllers (Go 2 PIDs).
+    Gen1Updated,
+    Gen2,
+}
+
+// Checks DMI and PID to determine hardware generation. Self contained
+// implementation avoids dependence on InputPlumber imports.
+pub fn get_legion_go_gen(product_id: u16) -> Result<LegionGoGen, Box<dyn Error + Send + Sync>> {
+    let product_name = std::fs::read_to_string("/sys/class/dmi/id/product_name")
+        .unwrap_or_default()
+        .replace('\n', "");
+
+    match (product_name.as_str(), GO2_PIDS.contains(&product_id)) {
+        // Legion Go 2, see 50-legion_go_2.yaml.
+        ("83N0" | "83N1", _) => Ok(LegionGoGen::Gen2),
+        // Legion Go with updated controllers.
+        ("83E1", true) => Ok(LegionGoGen::Gen1Updated),
+        // Legion Go with the original controllers, see 50-legion_go.yaml.
+        ("83E1", false) => Ok(LegionGoGen::Gen1Legacy),
+        _ => Err(format!("unknown Legion Go DMI product name: {product_name}").into()),
+    }
+}
 
 pub struct Driver {
     /// HIDRAW device instance
     hid_device: HidDevice,
+    /// Udev device instance
+    udev_device: UdevDevice,
     /// List of events that should not be generated
     filtered_events: Vec<Event>,
     /// State for the internal gamepad controller
     state: Option<XInputDataReport>,
+    /// Hardware generation of this device
+    gen: LegionGoGen,
 }
 
 impl Driver {
@@ -32,15 +65,17 @@ impl Driver {
         let info = hid_device.get_device_info()?;
 
         if info.vendor_id() != VID
-            || !GO1_PIDS.contains(&info.product_id())
+            || !(GO1_PIDS.contains(&info.product_id()) || GO2_PIDS.contains(&info.product_id()))
             || info.interface_number() != GP_IID
         {
-            return Err(format!("Device '{fmtpath}' is not a Legion Go S Controller").into());
+            return Err(format!("Device '{fmtpath}' is not a Legion Go Controller").into());
         }
 
         Ok(Self {
+            udev_device,
             hid_device,
             filtered_events: Default::default(),
+            gen: get_legion_go_gen(info.product_id())?,
             state: None,
         })
     }
@@ -57,6 +92,34 @@ impl Driver {
         if !self.is_filtered(&event) {
             events.push(event);
         }
+    }
+
+    pub fn gen(&self) -> LegionGoGen {
+        self.gen
+    }
+
+    pub fn get_default_event_filter(&self) -> Result<Vec<Event>, Box<dyn Error + Send + Sync>> {
+        let device = self.udev_device.get_device()?;
+        let Some(parent) = device.parent() else {
+            return Ok(default_event_filter());
+        };
+
+        let Some(driver) = parent.driver() else {
+            return Ok(default_event_filter());
+        };
+
+        let Some(driver) = driver.to_str() else {
+            return Ok(default_event_filter());
+        };
+
+        log::debug!("Found driver: {driver}");
+
+        let filtered_events = match driver {
+            "hid-lenovo-go" => hid_lenovo_go_filter(),
+            _ => default_event_filter(),
+        };
+
+        Ok(filtered_events)
     }
 
     /// Poll the device and read input reports
@@ -130,6 +193,76 @@ impl Driver {
         let old_state = self.state;
         self.state = Some(input_report);
         old_state
+    }
+
+    /// One handle's raw accelerometer axes, sign-corrected so both handles agree.
+    fn get_accel_raw(&self, state: &XInputDataReport, right: bool) -> (i32, i32, i32) {
+        let (x, y, z) = if right {
+            (
+                state.right_accel_x,
+                state.right_accel_y,
+                state.right_accel_z,
+            )
+        } else {
+            (state.left_accel_x, state.left_accel_y, state.left_accel_z)
+        };
+        let z: i32 = if right { i32::from(z) } else { -i32::from(z) };
+
+        (-i32::from(x), -i32::from(y), z)
+    }
+
+    /// One handle's raw gyroscope axes, sign-corrected so both handles agree.
+    fn get_gyro_raw(&self, state: &XInputDataReport, right: bool) -> (i32, i32, i32) {
+        let (x, y, z) = if right {
+            (state.right_gyro_x, state.right_gyro_y, state.right_gyro_z)
+        } else {
+            (state.left_gyro_x, state.left_gyro_y, state.left_gyro_z)
+        };
+        // Only the original Gen 1 controllers report gyro z flipped per handle.
+        let z_sign: i32 = match (self.gen, right) {
+            (LegionGoGen::Gen1Legacy, true) => 1,
+            (LegionGoGen::Gen1Legacy, false) => -1,
+            _ => -1,
+        };
+
+        (-i32::from(x), -i32::from(y), z_sign * i32::from(z))
+    }
+
+    /// Map accelerometer axes onto the pitch, roll and yaw of the report.
+    fn get_accel_corrected(axes: (i32, i32, i32)) -> ImuAxisInput {
+        let (x, y, z) = axes;
+        let (pitch, roll, yaw) = (x, -z, y);
+
+        ImuAxisInput {
+            pitch: pitch as i16,
+            roll: roll as i16,
+            yaw: yaw as i16,
+        }
+    }
+
+    /// Map gyroscope axes onto the pitch, roll and yaw of the report.
+    fn get_gyro_corrected(axes: (i32, i32, i32)) -> ImuAxisInput {
+        let (x, y, z) = axes;
+
+        ImuAxisInput {
+            pitch: x as i16,
+            roll: z as i16,
+            yaw: y as i16,
+        }
+    }
+
+    /// Average the handles that report attached, so a detached half cannot halve it.
+    fn average_attached(handles: &[(i32, i32, i32)]) -> Option<(i32, i32, i32)> {
+        if handles.is_empty() {
+            return None;
+        }
+
+        let count = handles.len() as i32;
+        let x = handles.iter().map(|handle| handle.0).sum::<i32>() / count;
+        let y = handles.iter().map(|handle| handle.1).sum::<i32>() / count;
+        let z = handles.iter().map(|handle| handle.2).sum::<i32>() / count;
+
+        Some((x, y, z))
     }
 
     /// Translate the state into individual events
@@ -287,6 +420,12 @@ impl Driver {
                     })),
                 );
             }
+            if state.m1 != old_state.m1 {
+                self.emit(
+                    &mut events,
+                    Event::GamepadButton(GamepadButtonEvent::M1(BinaryInput { pressed: state.m1 })),
+                );
+            }
             if state.m2 != old_state.m2 {
                 self.emit(
                     &mut events,
@@ -322,6 +461,22 @@ impl Driver {
                     &mut events,
                     Event::GamepadButton(GamepadButtonEvent::MouseClick(BinaryInput {
                         pressed: state.mouse_click,
+                    })),
+                );
+            }
+            if state.show_desktop != old_state.show_desktop {
+                self.emit(
+                    &mut events,
+                    Event::GamepadButton(GamepadButtonEvent::ShowDesktop(BinaryInput {
+                        pressed: state.show_desktop,
+                    })),
+                );
+            }
+            if state.alt_tab != old_state.alt_tab {
+                self.emit(
+                    &mut events,
+                    Event::GamepadButton(GamepadButtonEvent::AltTab(BinaryInput {
+                        pressed: state.alt_tab,
                     })),
                 );
             }
@@ -403,6 +558,82 @@ impl Driver {
             {
                 log::trace!("Left controller connected state: {:?}", state.l_con_state);
                 log::trace!("Right controller connected state: {:?}", state.r_con_state);
+            }
+            let left_attached = state.l_con_state == ConnectedState::Attached;
+            let right_attached = state.r_con_state == ConnectedState::Attached;
+
+            if state.left_accel_x != old_state.left_accel_x
+                || state.left_accel_y != old_state.left_accel_y
+                || state.left_accel_z != old_state.left_accel_z
+            {
+                let value = Self::get_accel_corrected(self.get_accel_raw(&state, false));
+                self.emit(&mut events, Event::Axis(AxisEvent::LeftAccel(value)));
+            }
+
+            if state.right_accel_x != old_state.right_accel_x
+                || state.right_accel_y != old_state.right_accel_y
+                || state.right_accel_z != old_state.right_accel_z
+            {
+                let value = Self::get_accel_corrected(self.get_accel_raw(&state, true));
+                self.emit(&mut events, Event::Axis(AxisEvent::RightAccel(value)));
+            }
+
+            if state.left_accel_x != old_state.left_accel_x
+                || state.left_accel_y != old_state.left_accel_y
+                || state.left_accel_z != old_state.left_accel_z
+                || state.right_accel_x != old_state.right_accel_x
+                || state.right_accel_y != old_state.right_accel_y
+                || state.right_accel_z != old_state.right_accel_z
+            {
+                let mut handles = Vec::new();
+                if left_attached {
+                    handles.push(self.get_accel_raw(&state, false));
+                }
+                if right_attached {
+                    handles.push(self.get_accel_raw(&state, true));
+                }
+
+                if let Some(axes) = Self::average_attached(&handles) {
+                    let value = Self::get_accel_corrected(axes);
+                    self.emit(&mut events, Event::Axis(AxisEvent::MultiAccel(value)));
+                }
+            }
+
+            if state.left_gyro_x != old_state.left_gyro_x
+                || state.left_gyro_y != old_state.left_gyro_y
+                || state.left_gyro_z != old_state.left_gyro_z
+            {
+                let value = Self::get_gyro_corrected(self.get_gyro_raw(&state, false));
+                self.emit(&mut events, Event::Axis(AxisEvent::LeftGyro(value)));
+            }
+
+            if state.right_gyro_x != old_state.right_gyro_x
+                || state.right_gyro_y != old_state.right_gyro_y
+                || state.right_gyro_z != old_state.right_gyro_z
+            {
+                let value = Self::get_gyro_corrected(self.get_gyro_raw(&state, true));
+                self.emit(&mut events, Event::Axis(AxisEvent::RightGyro(value)));
+            }
+
+            if state.left_gyro_x != old_state.left_gyro_x
+                || state.left_gyro_y != old_state.left_gyro_y
+                || state.left_gyro_z != old_state.left_gyro_z
+                || state.right_gyro_x != old_state.right_gyro_x
+                || state.right_gyro_y != old_state.right_gyro_y
+                || state.right_gyro_z != old_state.right_gyro_z
+            {
+                let mut handles = Vec::new();
+                if left_attached {
+                    handles.push(self.get_gyro_raw(&state, false));
+                }
+                if right_attached {
+                    handles.push(self.get_gyro_raw(&state, true));
+                }
+
+                if let Some(axes) = Self::average_attached(&handles) {
+                    let value = Self::get_gyro_corrected(axes);
+                    self.emit(&mut events, Event::Axis(AxisEvent::MultiGyro(value)));
+                }
             }
         }
         events

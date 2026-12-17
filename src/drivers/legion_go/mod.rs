@@ -1,8 +1,7 @@
 pub mod event;
-pub mod go1_driver;
-pub mod go2_driver;
-pub mod go_touchpad_driver;
+pub mod gamepad_driver;
 pub mod hid_report;
+pub mod touchpad_driver;
 
 use std::f64::consts::PI;
 use std::time::Duration;

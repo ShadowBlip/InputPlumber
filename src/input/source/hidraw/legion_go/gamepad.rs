@@ -2,9 +2,14 @@ use std::collections::HashSet;
 use std::{error::Error, fmt::Debug};
 
 use crate::{
-    drivers::legion_go::{event, go1_driver::Driver},
+    drivers::legion_go::{
+        event,
+        gamepad_driver::{Driver, LegionGoGen},
+    },
     input::{
-        capability::{Capability, Gamepad, GamepadAxis, GamepadButton, GamepadTrigger, Mouse},
+        capability::{
+            Capability, Gamepad, GamepadAxis, GamepadButton, GamepadTrigger, Mouse, Source,
+        },
         event::native::NativeEvent,
         source::{EventCapability, InputError, SourceInputDevice, SourceOutputDevice},
     },
@@ -55,7 +60,23 @@ impl SourceInputDevice for LegionGoController {
 
     /// Returns the possible input events this device is capable of emitting
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
-        Ok(CAPABILITIES.into())
+        if self.driver.gen() != LegionGoGen::Gen1Legacy {
+            return Ok(CAPABILITIES.into());
+        }
+        // The original controllers don't have these.
+        let capabilities = CAPABILITIES
+            .iter()
+            .filter(|cap| {
+                !matches!(
+                    cap,
+                    Capability::Gamepad(Gamepad::Button(GamepadButton::LeftStickTouch))
+                        | Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess2))
+                        | Capability::Gamepad(Gamepad::Button(GamepadButton::Keyboard))
+                )
+            })
+            .cloned()
+            .collect();
+        Ok(capabilities)
     }
 
     fn update_event_filter(&mut self, events: HashSet<Capability>) -> Result<(), InputError> {
@@ -65,6 +86,17 @@ impl SourceInputDevice for LegionGoController {
             .collect();
         self.driver.update_filtered_events(filtered);
         Ok(())
+    }
+
+    fn get_default_event_filter(&self) -> Result<HashSet<Capability>, InputError> {
+        let filtered_events = self
+            .driver
+            .get_default_event_filter()
+            .map_err(|e| format!("Failed to get default event filter: {:?}", e))?;
+        Ok(filtered_events
+            .into_iter()
+            .map(|e| e.to_capability())
+            .collect())
     }
 }
 
@@ -80,6 +112,9 @@ impl Debug for LegionGoController {
 /// minimum and maximum axis ranges.
 /// List of all capabilities that the Legion Go driver implements
 pub const CAPABILITIES: &[Capability] = &[
+    Capability::Accelerometer(Source::Center),
+    Capability::Accelerometer(Source::Left),
+    Capability::Accelerometer(Source::Right),
     Capability::Gamepad(Gamepad::Axis(GamepadAxis::LeftStick)),
     Capability::Gamepad(Gamepad::Axis(GamepadAxis::RightStick)),
     Capability::Gamepad(Gamepad::Button(GamepadButton::DPadDown)),
@@ -93,6 +128,7 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability::Gamepad(Gamepad::Button(GamepadButton::LeftPaddle1)),
     Capability::Gamepad(Gamepad::Button(GamepadButton::LeftPaddle2)),
     Capability::Gamepad(Gamepad::Button(GamepadButton::LeftStick)),
+    Capability::Gamepad(Gamepad::Button(GamepadButton::LeftStickTouch)),
     Capability::Gamepad(Gamepad::Button(GamepadButton::LeftTrigger)),
     Capability::Gamepad(Gamepad::Button(GamepadButton::North)),
     Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess)),
@@ -110,5 +146,8 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability::Gamepad(Gamepad::Button(GamepadButton::West)),
     Capability::Gamepad(Gamepad::Trigger(GamepadTrigger::LeftTrigger)),
     Capability::Gamepad(Gamepad::Trigger(GamepadTrigger::RightTrigger)),
+    Capability::Gyroscope(Source::Center),
+    Capability::Gyroscope(Source::Left),
+    Capability::Gyroscope(Source::Right),
     Capability::Mouse(Mouse::Wheel),
 ];
