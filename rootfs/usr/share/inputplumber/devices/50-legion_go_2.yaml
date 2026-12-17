@@ -88,7 +88,7 @@ source_devices:
       vendor_id: 0x17ef
       product_id: 0x61ec
       interface_num: 0
-  - group: gamepad # XInput report 40Hz
+  - group: gamepad # XInput report 125 Hz
     unique: false
     hidraw:
       vendor_id: 0x17ef
