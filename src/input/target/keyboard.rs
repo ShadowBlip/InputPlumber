@@ -220,6 +220,11 @@ impl KeyboardDevice {
         keys.insert(KeyCode::KEY_GREEN);
         keys.insert(KeyCode::KEY_YELLOW);
         keys.insert(KeyCode::KEY_BLUE);
+        keys.insert(KeyCode::KEY_HOMEPAGE);
+        keys.insert(KeyCode::KEY_SELECT);
+        keys.insert(KeyCode::KEY_VOICECOMMAND);
+        keys.insert(KeyCode::KEY_REWIND);
+        keys.insert(KeyCode::KEY_FASTFORWARD);
 
         let device = VirtualDeviceBuilder::new()?
             .name("InputPlumber Keyboard")
@@ -427,6 +432,11 @@ impl TargetInputDevice for KeyboardDevice {
             Capability::Keyboard(Keyboard::KeyGreen),
             Capability::Keyboard(Keyboard::KeyYellow),
             Capability::Keyboard(Keyboard::KeyBlue),
+            Capability::Keyboard(Keyboard::KeyHomepage),
+            Capability::Keyboard(Keyboard::KeySelect),
+            Capability::Keyboard(Keyboard::KeyVoiceCommand),
+            Capability::Keyboard(Keyboard::KeyRewind),
+            Capability::Keyboard(Keyboard::KeyFastForward),
         ])
     }
 }
