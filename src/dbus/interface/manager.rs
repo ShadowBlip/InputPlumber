@@ -212,6 +212,7 @@ impl ManagerInterface {
                 ManagerCommand::CreateTargetDevice {
                     kind,
                     persistent_id: None,
+                    dpad_to_buttons: false,
                     sender,
                 },
                 Duration::from_millis(500),

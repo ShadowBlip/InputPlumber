@@ -132,6 +132,7 @@ impl CompositeDeviceTargets {
         &mut self,
         device_types: Vec<TargetDeviceTypeId>,
         persistent_id: &str,
+        dpad_to_buttons: bool,
     ) -> Result<(), Box<dyn Error>> {
         let dbus_path = self.path.as_str();
         log::info!("[{dbus_path}] Setting target devices: {device_types:?}");
@@ -224,6 +225,7 @@ impl CompositeDeviceTargets {
                 let create_cmd = ManagerCommand::CreateTargetDevice {
                     kind,
                     persistent_id,
+                    dpad_to_buttons,
                     sender,
                 };
                 manager.send(create_cmd).await?;
@@ -629,7 +631,7 @@ impl CompositeDeviceTargets {
 
     /// Called when notified by the input manager that system resume is about
     /// to happen.
-    pub async fn handle_resume(&mut self, persistent_id: &str) {
+    pub async fn handle_resume(&mut self, persistent_id: &str, dpad_to_buttons: bool) {
         let dbus_path = self.path.as_str();
         log::info!(
             "[{dbus_path}] Restoring target devices: {:?}",
@@ -639,7 +641,10 @@ impl CompositeDeviceTargets {
         // Set the target devices back to the ones used before suspend
         let target_devices = self.target_devices_suspended.clone();
         self.target_devices_suspended.clear();
-        if let Err(err) = self.set_devices(target_devices, persistent_id).await {
+        if let Err(err) = self
+            .set_devices(target_devices, persistent_id, dpad_to_buttons)
+            .await
+        {
             log::error!("Failed to set restore target devices: {err:?}");
         }
     }

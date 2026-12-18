@@ -78,7 +78,7 @@ impl MouseDevice {
 
     /// Translate the given native event into an evdev event
     fn translate_event(&self, event: NativeEvent) -> Vec<InputEvent> {
-        EvdevEvent::from_native_event(event, self.axis_map.clone())
+        EvdevEvent::from_native_event(event, self.axis_map.clone(), false)
             .into_iter()
             .map(|event| event.as_input_event())
             .collect()

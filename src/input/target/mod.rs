@@ -811,6 +811,7 @@ impl TargetDevice {
         id: TargetDeviceTypeId,
         dbus: DBusInterfaceManager,
         persistent_id: &str,
+        dpad_to_buttons: bool,
     ) -> Result<Self, Box<dyn Error>> {
         match id.as_str() {
             "dbus" => {
@@ -924,7 +925,7 @@ impl TargetDevice {
                 Ok(Self::Touchscreen(driver))
             }
             "xb360" | "gamepad" | "xbox-elite" | "xbox-series" => {
-                let device = XBoxController::new(id.as_str())?;
+                let device = XBoxController::new(id.as_str(), dpad_to_buttons)?;
                 let driver = TargetDriver::new(id, device, dbus);
                 Ok(Self::XBoxController(driver))
             }
