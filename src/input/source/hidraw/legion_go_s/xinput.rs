@@ -15,7 +15,10 @@ use crate::{
         steam_deck::hid_report::{CommandType, PackedTriggerHapticPulse, PadSide},
     },
     input::{
-        capability::{Capability, Gamepad, GamepadAxis, GamepadButton, GamepadTrigger},
+        capability::{
+            Capability, Gamepad, GamepadAxis, GamepadButton, GamepadTrigger, Touch, TouchButton,
+            Touchpad,
+        },
         event::native::NativeEvent,
         output_capability::{Haptic, OutputCapability},
         output_event::OutputEvent,
@@ -39,7 +42,7 @@ impl LegionGoSXInputController {
     /// Create a new Legion controller source device with the given udev
     /// device information
     pub fn new(device_info: UdevDevice) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let driver = XInputDriver::new(device_info.devnode())?;
+        let driver = XInputDriver::new(device_info)?;
         Ok(Self {
             driver,
             ff_evdev_effects: HashMap::new(),
@@ -209,7 +212,13 @@ impl SourceInputDevice for LegionGoSXInputController {
     }
 
     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
-        Ok(CAPABILITIES.into())
+        Ok(CAPABILITIES
+            .iter()
+            .filter(|cap| {
+                self.driver.touchpad_enabled() || !super::touchpad::CAPABILITIES.contains(cap)
+            })
+            .cloned()
+            .collect())
     }
 }
 
@@ -327,4 +336,7 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability::Gamepad(Gamepad::Button(GamepadButton::West)),
     Capability::Gamepad(Gamepad::Trigger(GamepadTrigger::LeftTrigger)),
     Capability::Gamepad(Gamepad::Trigger(GamepadTrigger::RightTrigger)),
+    Capability::Gamepad(Gamepad::Trigger(GamepadTrigger::RightTouchpadForce)),
+    Capability::Touchpad(Touchpad::RightPad(Touch::Button(TouchButton::Press))),
+    Capability::Touchpad(Touchpad::RightPad(Touch::Motion)),
 ];

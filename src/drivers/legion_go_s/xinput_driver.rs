@@ -3,12 +3,15 @@ use std::{error::Error, ffi::CString};
 use hidapi::HidDevice;
 use packed_struct::PackedStruct;
 
+use crate::udev::device::UdevDevice;
+
 use super::{
     event::{
         AxisEvent, BinaryInput, ButtonEvent, Event, JoyAxisInput, OutputEvent, TriggerEvent,
         TriggerInput,
     },
     hid_report::{RumbleOutputDataReport, XInputDataReport},
+    touchpad::{RelativeTouchpad, TouchpadSource},
     GAMEPAD_TIMEOUT, GP_IID, PIDS, VID, XINPUT_PACKET_SIZE,
 };
 
@@ -19,10 +22,14 @@ pub struct XInputDriver {
     xinput_state: Option<XInputDataReport>,
 
     filtered_events: Vec<Event>,
+
+    /// Present only when this controller needs gamepad-report relative input.
+    touchpad: Option<RelativeTouchpad>,
 }
 
 impl XInputDriver {
-    pub fn new(path: String) -> Result<Self, Box<dyn Error + Send + Sync>> {
+    pub fn new(device_info: UdevDevice) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let path = device_info.devnode();
         let fmtpath = path.clone();
         let path = CString::new(path)?;
         let api = hidapi::HidApi::new()?;
@@ -35,16 +42,27 @@ impl XInputDriver {
         {
             return Err(format!("Device '{fmtpath}' is not a Legion Go S Controller").into());
         }
+        let source = TouchpadSource::detect(&device_info).unwrap_or_else(|e| {
+            log::warn!("Unable to detect Legion Go S touchpad mode: {e}; keeping native input");
+            Default::default()
+        });
+        let touchpad = (source == TouchpadSource::Gamepad).then(RelativeTouchpad::default);
+
         Ok(Self {
             device,
             xinput_state: None,
             filtered_events: vec![],
+            touchpad,
         })
     }
 
     /// Poll the device and read input reports
     pub fn update_filtered_events(&mut self, events: Vec<Event>) {
         self.filtered_events = events;
+    }
+
+    pub fn touchpad_enabled(&self) -> bool {
+        self.touchpad.is_some()
     }
 
     fn is_filtered(&self, event: &Event) -> bool {
@@ -113,7 +131,16 @@ impl XInputDriver {
         let old_input_state = self.update_xinput_state(input_report);
 
         // Translate the state into a stream of input events
-        let events = self.translate_xinput(old_input_state);
+        let mut events = self.translate_xinput(old_input_state);
+        if let Some(touchpad) = &mut self.touchpad {
+            // Process even the first report so a finger/click held at startup
+            // is not lost. Relative movement must also process identical reports.
+            let old_state = old_input_state.unwrap_or_default();
+            let touch_events = touchpad.translate(&input_report, &old_state);
+            for event in touch_events {
+                self.emit(&mut events, event);
+            }
+        }
 
         Ok(events)
     }
