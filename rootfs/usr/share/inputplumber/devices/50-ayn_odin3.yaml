@@ -10,6 +10,7 @@ name: AYN Odin 3
 
 options:
   auto_manage: true
+  persist: true
 
 matches:
   # older non-upstream kernel naming
