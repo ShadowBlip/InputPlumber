@@ -30,6 +30,7 @@ source_devices:
       vendor_id: 0x0b05
       product_id: 0x1b4c
       interface_num: 2
+    passthrough: true
   - group: gamepad # Used for setting attributes on load
     hidraw:
       vendor_id: 0x0b05

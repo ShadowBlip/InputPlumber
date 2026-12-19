@@ -27,6 +27,7 @@ source_devices:
       vendor_id: 0x0b05
       product_id: 0x1abe
       interface_num: 2
+    passthrough: true
   - group: gamepad
     evdev:
       name: Microsoft X-Box 360 pad
