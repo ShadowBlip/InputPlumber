@@ -268,6 +268,14 @@
             }
           ]
         },
+        "deadzone": {
+          "description": "Optional threshold that determines when an axis is considered pressed.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "event_code": {
           "$ref": "#/$defs/EventCode"
         },

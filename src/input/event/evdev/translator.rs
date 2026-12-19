@@ -7,7 +7,7 @@ use evdev::{AbsInfo, InputEvent};
 
 use crate::{
     config::capability_map::{
-        evdev::{AxisDirection, ValueType},
+        evdev::{AxisDirection, EvdevConfig, ValueType},
         CapabilityMapConfigV2, CapabilityMapping, EvdevMappingType,
     },
     input::{
@@ -251,7 +251,7 @@ impl EventTranslator {
             }
 
             // Normalize the input value
-            let value = self.get_input_value(event, &evdev_config.value_type);
+            let value = self.get_input_value(event, evdev_config);
             log::trace!(
                 "Translated value {:?} {} to {:?}",
                 event.code(),
@@ -447,12 +447,13 @@ impl EventTranslator {
     }
 
     /// Returns the normalized value of the event expressed as an [InputValue].
-    fn get_input_value(&self, event: &InputEvent, value_type: &ValueType) -> InputValue {
-        let normal_value = self.get_normalized_value(event, value_type);
+    fn get_input_value(&self, event: &InputEvent, evdev_config: &EvdevConfig) -> InputValue {
+        let normal_value = self.get_normalized_value(event, &evdev_config.value_type);
 
-        match value_type {
+        match evdev_config.value_type {
             ValueType::Button => {
-                if normal_value.abs() > 0.5 {
+                let threshold = evdev_config.deadzone.unwrap_or(0.5);
+                if normal_value.abs() > threshold {
                     InputValue::Bool(true)
                 } else {
                     InputValue::Bool(false)

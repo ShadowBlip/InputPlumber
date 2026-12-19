@@ -10,6 +10,9 @@ pub struct EvdevConfig {
     pub event_value: Option<u16>,
     pub value_type: ValueType,
     pub axis_direction: Option<AxisDirection>,
+    /// Optional threshold that determines when an axis is considered pressed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadzone: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]
