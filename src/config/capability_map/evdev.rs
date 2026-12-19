@@ -13,6 +13,9 @@ pub struct EvdevConfig {
     /// Optional threshold that determines when an axis is considered pressed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deadzone: Option<f64>,
+    /// Optional flag to flip normalized axis (`-v`) or trigger (`1.0 - v`) values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]

@@ -291,6 +291,13 @@
           "maximum": 65535,
           "minimum": 0
         },
+        "invert": {
+          "description": "Optional flag to flip normalized axis (`-v`) or trigger (`1.0 - v`) values.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "value_type": {
           "$ref": "#/$defs/ValueType"
         }

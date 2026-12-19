@@ -448,7 +448,14 @@ impl EventTranslator {
 
     /// Returns the normalized value of the event expressed as an [InputValue].
     fn get_input_value(&self, event: &InputEvent, evdev_config: &EvdevConfig) -> InputValue {
-        let normal_value = self.get_normalized_value(event, &evdev_config.value_type);
+        let mut normal_value = self.get_normalized_value(event, &evdev_config.value_type);
+        if evdev_config.invert.unwrap_or(false) {
+            normal_value = match evdev_config.value_type {
+                ValueType::Trigger => (1.0 - normal_value).clamp(0.0, 1.0),
+                ValueType::Button => normal_value,
+                _ => -normal_value,
+            };
+        }
 
         match evdev_config.value_type {
             ValueType::Button => {
