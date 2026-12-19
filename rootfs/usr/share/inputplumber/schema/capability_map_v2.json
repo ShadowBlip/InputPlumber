@@ -298,6 +298,22 @@
             "null"
           ]
         },
+        "max_value": {
+          "description": "Optional override for the maximum raw axis value used for normalization.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "min_value": {
+          "description": "Optional override for the minimum raw axis value used for normalization.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
         "value_type": {
           "$ref": "#/$defs/ValueType"
         }
