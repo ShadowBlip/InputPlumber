@@ -230,6 +230,30 @@ impl SteamDeckUhidDevice {
                         self.queued_events.push(guide);
                         self.queued_events.push(bumper);
                     }
+                    GamepadButton::Keyboard => {
+                        let pressed = event.pressed();
+                        let guide = NativeEvent::new(
+                            Capability::Gamepad(Gamepad::Button(GamepadButton::Guide)),
+                            event.get_value(),
+                        );
+                        let north = NativeEvent::new(
+                            Capability::Gamepad(Gamepad::Button(GamepadButton::North)),
+                            event.get_value(),
+                        );
+
+                        let (guide, north) = if pressed {
+                            let guide = ScheduledNativeEvent::new(guide, Duration::from_millis(0));
+                            let north = ScheduledNativeEvent::new(north, MIN_CHORD_TIME);
+                            (guide, north)
+                        } else {
+                            let guide = ScheduledNativeEvent::new(guide, MIN_CHORD_TIME * 3);
+                            let north = ScheduledNativeEvent::new(north, MIN_CHORD_TIME * 2);
+                            (guide, north)
+                        };
+
+                        self.queued_events.push(guide);
+                        self.queued_events.push(north);
+                    }
                     _ => (),
                 },
                 Gamepad::Axis(axis) => match axis {
@@ -856,6 +880,7 @@ impl TargetInputDevice for SteamDeckUhidDevice {
             Capability::Gamepad(Gamepad::Button(GamepadButton::DPadUp)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::East)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::Guide)),
+            Capability::Gamepad(Gamepad::Button(GamepadButton::Keyboard)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::LeftBumper)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::LeftPaddle1)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::LeftPaddle2)),
