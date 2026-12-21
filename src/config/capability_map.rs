@@ -175,6 +175,9 @@ pub struct SourceMapping {
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub struct NativeCapabilityMapping {
+    /// Minimum duration of a synthesized button press, in milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_press_ms: Option<u16>,
     pub name: String,
     pub source_events: Vec<CapabilityConfig>,
     pub target_event: CapabilityConfig,

@@ -127,6 +127,8 @@ pub struct CompositeDevice {
     /// List of currently "pressed" actions used to translate multiple input
     /// sequences into a single input event.
     translatable_active_inputs: Vec<Capability>,
+    /// Per-target timing for mappings with a minimum press duration.
+    timed_buttons: HashMap<Capability, TimedButton>,
     /// List of translated events that were emitted less than 8ms ago. This
     /// is required to support "on release" style buttons on some devices where
     /// a button "up" event will fire immediately after a "down" event upon
@@ -224,6 +226,7 @@ impl CompositeDevice {
             device_profile_config_map: HashMap::new(),
             translatable_capabilities: Vec::new(),
             translatable_active_inputs: Vec::new(),
+            timed_buttons: HashMap::new(),
             translated_recent_events: HashSet::new(),
             emitted_mappings: HashSet::new(),
             intercept_mode: InterceptMode::None,
@@ -553,6 +556,11 @@ impl CompositeDevice {
                     CompositeCommand::WriteSendEvent(event) => {
                         if let Err(e) = self.write_send_event(event).await {
                             log::error!("Failed to write event: {:?}", e);
+                        }
+                    }
+                    CompositeCommand::FlushButton(cap) => {
+                        if let Err(e) = self.flush_button(cap).await {
+                            log::error!("Failed to emit timed button: {e}");
                         }
                     }
                     CompositeCommand::HandleEvent(event) => {
@@ -1161,6 +1169,26 @@ impl CompositeDevice {
         Ok(())
     }
 
+    async fn flush_button(&mut self, cap: Capability) -> Result<(), Box<dyn Error>> {
+        let Some(button) = self.timed_buttons.get_mut(&cap) else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let event = button.take_ready(now);
+        if !button.pending.is_empty() {
+            let interval = button.next.unwrap().saturating_duration_since(now);
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                sleep(interval).await;
+                let _ = tx.send(CompositeCommand::FlushButton(cap)).await;
+            });
+        }
+        if let Some(event) = event {
+            self.handle_event(event).await?;
+        }
+        Ok(())
+    }
+
     /// Handles writing events that come from the dbus send_event interface
     async fn write_send_event(&mut self, event: NativeEvent) -> Result<(), Box<dyn Error>> {
         let cap = event.as_capability();
@@ -1360,7 +1388,7 @@ impl CompositeDevice {
                             }
                             let event = NativeEvent::new(cap, InputValue::Bool(false));
                             log::trace!("Adding event to emit queue: {:?}", event);
-                            emit_queue.push(event);
+                            emit_queue.push((event, mapping.min_press_ms));
                             self.emitted_mappings.remove(&mapping.name);
                         }
                     }
@@ -1386,7 +1414,7 @@ impl CompositeDevice {
                             }
                             let event = NativeEvent::new(cap, InputValue::Bool(true));
                             log::trace!("Adding event to emit queue: {:?}", event);
-                            emit_queue.push(event);
+                            emit_queue.push((event, mapping.min_press_ms));
                             self.emitted_mappings.insert(mapping.name.clone());
                         }
                     }
@@ -1425,7 +1453,7 @@ impl CompositeDevice {
                             }
                             let event = NativeEvent::new(cap, InputValue::Bool(false));
                             log::trace!("Adding event to emit queue: {:?}", event);
-                            emit_queue.push(event);
+                            emit_queue.push((event, None));
                             self.emitted_mappings.remove(&mapping.name);
                         }
                     }
@@ -1455,7 +1483,7 @@ impl CompositeDevice {
                             }
                             let event = NativeEvent::new(cap, InputValue::Bool(true));
                             log::trace!("Adding event to emit queue: {:?}", event);
-                            emit_queue.push(event);
+                            emit_queue.push((event, None));
                             self.emitted_mappings.insert(mapping.name.clone());
                         }
                     }
@@ -1465,7 +1493,16 @@ impl CompositeDevice {
 
         // Emit the translated events. If this translated event has been emitted
         // very recently, delay sending subsequent events of the same type.
-        for event in emit_queue {
+        for (event, minimum) in emit_queue {
+            if let Some(ms) = minimum.filter(|ms| *ms > 0) {
+                let cap = event.as_capability();
+                let button = self.timed_buttons.entry(cap.clone()).or_default();
+                button.enqueue(event, Duration::from_millis(ms.into()));
+                if button.pending.len() == 1 {
+                    self.flush_button(cap).await?;
+                }
+                continue;
+            }
             // Check to see if the event is in recently translated.
             // If it is, spawn a task to delay emit the event.
             let cap = event.as_capability();
@@ -2331,5 +2368,85 @@ impl CompositeDevice {
                 log::error!("Failed to set filtered events on source devices: {e}");
             };
         });
+    }
+}
+
+#[derive(Debug, Default)]
+struct TimedButton {
+    next: Option<Instant>,
+    pending: std::collections::VecDeque<(NativeEvent, Duration)>,
+}
+
+impl TimedButton {
+    fn enqueue(&mut self, event: NativeEvent, minimum: Duration) {
+        // Bound latency under auto-repeat, retaining the final button state.
+        if self.pending.len() >= 4 {
+            self.pending.truncate(2);
+        }
+        self.pending.push_back((event, minimum));
+    }
+
+    fn take_ready(&mut self, now: Instant) -> Option<NativeEvent> {
+        if self.next.is_some_and(|deadline| now < deadline) {
+            return None;
+        }
+        let (event, minimum) = self.pending.pop_front()?;
+        // Leave a visible up interval between consecutive taps.
+        self.next = Some(
+            now + if event.pressed() {
+                minimum
+            } else {
+                MIN_EVENT_TIME
+            },
+        );
+        Some(event)
+    }
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+
+    #[test]
+    fn claw_tap_and_hold() {
+        let CapabilityMapConfig::V1(map) = CapabilityMapConfig::from_yaml(
+            include_str!(
+                "../../../rootfs/usr/share/inputplumber/capability_maps/msiclaw_type1.yaml"
+            )
+            .into(),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        let mut names = HashSet::new();
+        for mapping in map.mapping {
+            assert!(names.insert(mapping.name.clone()));
+            if !matches!(
+                mapping.name.as_str(),
+                "Guide" | "QuickAccess" | "QuickAccessF16"
+            ) {
+                assert_eq!(mapping.min_press_ms, None);
+                continue;
+            }
+            let minimum = Duration::from_millis(mapping.min_press_ms.unwrap().into());
+            let cap: Capability = mapping.target_event.into();
+            let mut button = TimedButton::default();
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            for down in [true, false, true] {
+                button.enqueue(
+                    NativeEvent::new(cap.clone(), InputValue::Bool(down)),
+                    minimum,
+                );
+            }
+            assert!(button.take_ready(start).unwrap().pressed());
+            assert!(button.take_ready(at(109)).is_none());
+            assert!(!button.take_ready(at(110)).unwrap().pressed());
+            assert!(button.take_ready(at(125)).is_none());
+            assert!(button.take_ready(at(126)).unwrap().pressed());
+            assert!(button.take_ready(at(500)).is_none());
+            button.enqueue(NativeEvent::new(cap, InputValue::Bool(false)), minimum);
+            assert!(!button.take_ready(at(501)).unwrap().pressed());
+        }
     }
 }
