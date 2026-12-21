@@ -47,6 +47,11 @@
         "name": {
           "type": "string"
         },
+        "min_press_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
         "target_event": {
           "$ref": "#/definitions/Event"
         },
