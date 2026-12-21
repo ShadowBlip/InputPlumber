@@ -35,6 +35,13 @@ mapping:
     target_event:
       gamepad:
         button: QuickAccess2
+  - name: Home
+    source_events:
+      - gamepad:
+          button: Keyboard
+    target_event:
+      gamepad:
+        button: LeftPaddle2
 
 # List of events to filter from the source devices
 filtered_events: []
