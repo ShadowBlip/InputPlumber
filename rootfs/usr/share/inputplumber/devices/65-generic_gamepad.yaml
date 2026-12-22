@@ -31,6 +31,19 @@ source_devices:
           value: "Laptop_16_Keyboard_Module*"
       sys_name: "event*"
       subsystem: input
+  # Ignore Wii Remote core and sensor nodes so extension configs can claim them
+  - group: gamepad
+    ignore: true
+    udev:
+      attributes:
+        - name: name
+          value: "{Nintendo Wii Remote,Nintendo Wii Remote Accelerometer,Nintendo Wii Remote IR,Nintendo Wii Remote Motion Plus}"
+        - name: id/vendor
+          value: "057e"
+        - name: id/product
+          value: "{0306,0330}"
+      sys_name: "event*"
+      subsystem: input
   # Generic gamepad
   - group: gamepad
     udev:

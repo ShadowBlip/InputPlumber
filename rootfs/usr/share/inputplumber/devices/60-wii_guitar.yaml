@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+# Schema version number
+version: 1
+
+# The type of configuration schema
+kind: CompositeDevice
+
+# Name of the composite device mapping
+name: Nintendo Wii Remote Guitar
+
+# Only use this profile if *any* of the given matches matches. If this list is
+# empty, then the source devices will *always* be checked.
+matches: []
+
+# Maximum number of source devices per CompositeDevice.
+maximum_sources: 4
+
+# One or more source devices to combine into a single virtual device.
+source_devices:
+  - group: gamepad
+    udev:
+      attributes:
+        - name: name
+          value: "Nintendo Wii Remote Guitar"
+        - name: id/vendor
+          value: "057e"
+        - name: id/product
+          value: "{0306,0330}"
+      sys_name: "event*"
+      subsystem: input
+    capability_map_id: wii_guitar
+    events:
+      # Exclude the touch bar, which hid-wiimote reports as D-pad left/right
+      exclude:
+        - "Gamepad:Button:DPadLeft"
+        - "Gamepad:Button:DPadRight"
+
+  - group: gamepad
+    udev:
+      attributes:
+        - name: name
+          value: "Nintendo Wii Remote Accelerometer"
+        - name: id/vendor
+          value: "057e"
+        - name: id/product
+          value: "{0306,0330}"
+        - name: extension
+          value: "guitar"
+      sys_name: "event*"
+      subsystem: input
+    capability_map_id: wii_guitar_accel
+    events:
+      include:
+        - "Gamepad:Button:RightBumper"
+
+  - group: gamepad
+    udev:
+      attributes:
+        - name: name
+          value: "Nintendo Wii Remote"
+        - name: id/vendor
+          value: "057e"
+        - name: id/product
+          value: "{0306,0330}"
+        - name: extension
+          value: "guitar"
+      sys_name: "event*"
+      subsystem: input
+    capability_map_id: wii_guitar_remote
+
+  # Block the hidraw device to prevent SDL usage of the device
+  - group: gamepad
+    blocked: true
+    udev:
+      attributes:
+        - name: extension
+          value: "guitar"
+      driver: wiimote
+      subsystem: hidraw
+
+# The target input device(s) to emulate by default
+target_devices:
+  - ps3-guitar
+  - mouse
+  - keyboard

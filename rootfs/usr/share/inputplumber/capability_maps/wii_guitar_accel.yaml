@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+# Schema version number
+version: 2
+
+# The type of configuration schema
+kind: CapabilityMap
+
+# Name for the device event map
+name: Wii Guitar Tilt Detection
+
+# Unique identifier of the capability mapping
+id: wii_guitar_accel
+
+# List of mapped events
+mapping:
+  - name: Tilt
+    source_events:
+      - evdev:
+          event_type: ABS
+          event_code: ABS_RY
+          value_type: button
+          axis_direction: negative
+          # This was calibrated by hand to what feels right.
+          #
+          # Straight up is 0.23.  0.215 is 93% up, which coincidentally is the
+          # threshold the Rock Band games used to convert accelerometers to
+          # tilt sensors.
+          deadzone: 0.215
+    target_event:
+      gamepad:
+        button: RightBumper

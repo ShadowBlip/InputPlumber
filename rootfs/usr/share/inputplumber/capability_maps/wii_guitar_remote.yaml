@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+# Schema version number
+version: 2
+
+# The type of configuration schema
+kind: CapabilityMap
+
+# Name for the device event map
+name: Wii Guitar Remote Buttons
+
+# Unique identifier of the capability mapping
+id: wii_guitar_remote
+
+# List of mapped events
+mapping:
+  - name: Home Button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN_MODE
+          value_type: button
+    target_event:
+      gamepad:
+        button: Guide
+
+  - name: Start Button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_NEXT
+          value_type: button
+    target_event:
+      gamepad:
+        button: Start
+
+  - name: Select Button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_PREVIOUS
+          value_type: button
+    target_event:
+      gamepad:
+        button: Select
+
+  - name: 1 Button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN1
+          value_type: button
+    target_event:
+      gamepad:
+        button: LeftStick
+
+  - name: 2 Button
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: BTN2
+          value_type: button
+    target_event:
+      gamepad:
+        button: RightStick
+
+  - name: D-Pad Up
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_LEFT
+          value_type: button
+    target_event:
+      gamepad:
+        button: DPadUp
+
+  - name: D-Pad Down
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_RIGHT
+          value_type: button
+    target_event:
+      gamepad:
+        button: DPadDown
+
+  - name: D-Pad Left
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_UP
+          value_type: button
+    target_event:
+      gamepad:
+        button: DPadLeft
+
+  - name: D-Pad Right
+    source_events:
+      - evdev:
+          event_type: KEY
+          event_code: KEY_DOWN
+          value_type: button
+    target_event:
+      gamepad:
+        button: DPadRight
