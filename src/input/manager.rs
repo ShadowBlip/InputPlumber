@@ -1601,8 +1601,11 @@ impl Manager {
                     }
 
                     // Check to see if this virtual device is a bluetooth device
+                    let is_bluetooth = device
+                        .get_property_from_tree("HID_ID")
+                        .is_some_and(|hid_id| hid_id.starts_with("0005:"));
                     let uniq = device.uniq();
-                    if uniq.is_empty() {
+                    if !is_bluetooth || uniq.is_empty() {
                         log::debug!("{dev_name} ({dev_sysname}) is virtual, skipping consideration for {dev_path}.");
                         notify_device_added = false;
                         break 'check_manage;
