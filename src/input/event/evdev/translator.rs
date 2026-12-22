@@ -7,7 +7,7 @@ use evdev::{AbsInfo, InputEvent};
 
 use crate::{
     config::capability_map::{
-        evdev::{AxisDirection, ValueType},
+        evdev::{AxisDirection, EvdevConfig, ValueType},
         CapabilityMapConfigV2, CapabilityMapping, EvdevMappingType,
     },
     input::{
@@ -251,7 +251,7 @@ impl EventTranslator {
             }
 
             // Normalize the input value
-            let value = self.get_input_value(event, &evdev_config.value_type);
+            let value = self.get_input_value(event, evdev_config);
             log::trace!(
                 "Translated value {:?} {} to {:?}",
                 event.code(),
@@ -447,12 +447,25 @@ impl EventTranslator {
     }
 
     /// Returns the normalized value of the event expressed as an [InputValue].
-    fn get_input_value(&self, event: &InputEvent, value_type: &ValueType) -> InputValue {
-        let normal_value = self.get_normalized_value(event, value_type);
+    fn get_input_value(&self, event: &InputEvent, evdev_config: &EvdevConfig) -> InputValue {
+        let mut normal_value = self.normalize_event(
+            event,
+            &evdev_config.value_type,
+            evdev_config.min_value,
+            evdev_config.max_value,
+        );
+        if evdev_config.invert.unwrap_or(false) {
+            normal_value = match evdev_config.value_type {
+                ValueType::Trigger => (1.0 - normal_value).clamp(0.0, 1.0),
+                ValueType::Button => normal_value,
+                _ => -normal_value,
+            };
+        }
 
-        match value_type {
+        match evdev_config.value_type {
             ValueType::Button => {
-                if normal_value.abs() > 0.5 {
+                let threshold = evdev_config.deadzone.unwrap_or(0.5);
+                if normal_value.abs() > threshold {
                     InputValue::Bool(true)
                 } else {
                     InputValue::Bool(false)
@@ -487,7 +500,18 @@ impl EventTranslator {
 
     /// Returns the normalized value of the event. This will be a value that
     /// ranges from -1.0 to 1.0 or 0.0 to 1.0 based on the minimum and maximum values.
+    #[allow(dead_code)]
     pub fn get_normalized_value(&self, event: &InputEvent, value_type: &ValueType) -> f64 {
+        self.normalize_event(event, value_type, None, None)
+    }
+
+    fn normalize_event(
+        &self,
+        event: &InputEvent,
+        value_type: &ValueType,
+        min_value: Option<i32>,
+        max_value: Option<i32>,
+    ) -> f64 {
         let raw_value = event.value();
         if event.event_type() != evdev::EventType::ABSOLUTE {
             return raw_value as f64;
@@ -500,22 +524,23 @@ impl EventTranslator {
             return raw_value as f64;
         };
 
+        let min = min_value.unwrap_or(info.minimum());
+        let max = max_value.unwrap_or(info.maximum());
+
         // TODO: Find a better way to correctly scale gyro values
         const IMU_SCALE: f64 = 0.01;
 
         match value_type {
             ValueType::Button => {
-                if info.minimum() < 0 {
-                    normalize_signed_value(raw_value, info.minimum(), info.maximum())
+                if min < 0 {
+                    normalize_signed_value(raw_value, min, max)
                 } else {
-                    normalize_unsigned_value(raw_value, info.minimum(), info.maximum())
+                    normalize_unsigned_value(raw_value, min, max)
                 }
             }
-            ValueType::Trigger => {
-                normalize_unsigned_value(raw_value, info.minimum(), info.maximum())
-            }
+            ValueType::Trigger => normalize_unsigned_value(raw_value, min, max),
             ValueType::JoystickX | ValueType::JoystickY => {
-                normalize_signed_value(raw_value, info.minimum(), info.maximum())
+                normalize_signed_value(raw_value, min, max)
             }
             ValueType::ImuX | ValueType::ImuY | ValueType::ImuZ => (raw_value as f64) * IMU_SCALE,
         }

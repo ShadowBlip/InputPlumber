@@ -1043,6 +1043,10 @@ fn input_event_from_value(
 /// between -1.0 - 1.0, indicating how far the axis has been pressed towards its
 /// minimum and maximum values.
 fn normalize_signed_value(raw_value: i32, min: i32, max: i32) -> f64 {
+    if max <= min {
+        return 0.0;
+    }
+
     let mid = (max + min) / 2;
     let event_value = raw_value - mid;
 
@@ -1054,11 +1058,11 @@ fn normalize_signed_value(raw_value: i32, min: i32, max: i32) -> f64 {
     // Normalize the value
     if event_value >= 0.0 {
         let maximum = max - mid;
-        event_value / maximum
+        (event_value / maximum).clamp(-1.0, 1.0)
     } else {
         let minimum = min - mid;
         let value = event_value / minimum;
-        -value
+        (-value).clamp(-1.0, 1.0)
     }
 }
 
@@ -1066,7 +1070,7 @@ fn normalize_signed_value(raw_value: i32, min: i32, max: i32) -> f64 {
 /// minimum and maximum.
 fn normalize_unsigned_value(raw_value: i32, min: i32, max: i32) -> f64 {
     let range = max - min;
-    if range == 0 {
+    if range <= 0 {
         return 0.0;
     }
     ((raw_value - min) as f64 / range as f64).clamp(0.0, 1.0)

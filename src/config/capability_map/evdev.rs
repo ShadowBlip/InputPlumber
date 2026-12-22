@@ -10,6 +10,18 @@ pub struct EvdevConfig {
     pub event_value: Option<u16>,
     pub value_type: ValueType,
     pub axis_direction: Option<AxisDirection>,
+    /// Optional threshold that determines when an axis is considered pressed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadzone: Option<f64>,
+    /// Optional flag to flip normalized axis (`-v`) or trigger (`1.0 - v`) values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
+    /// Optional override for the maximum raw axis value used for normalization.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_value: Option<i32>,
+    /// Optional override for the minimum raw axis value used for normalization.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_value: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema, PartialEq)]
