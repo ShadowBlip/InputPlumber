@@ -1732,6 +1732,10 @@ impl Manager {
             return Ok(());
         }
 
+        // Hiding it may have left its node behind, which the next device given its name
+        // would get, still hidden.
+        udev::forget_removed_device(&sys_name);
+
         let path = ObjectPath::from_string_unchecked(format!("{BUS_SOURCES_PREFIX}/{sys_name}"));
         log::debug!("Device dbus path: {path}");
 

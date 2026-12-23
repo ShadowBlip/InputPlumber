@@ -11,7 +11,7 @@ use std::{
     error::Error,
     ffi::CString,
     fs, io,
-    os::unix::fs::{chown, MetadataExt, PermissionsExt},
+    os::unix::fs::{chown, FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
@@ -85,14 +85,68 @@ fn forget_hidden_node(name: &str) {
     let _ = fs::remove_file(format!("{HIDDEN_DIR}/{name}"));
 }
 
+/// Whether the device behind the node named `name` (e.g. "hidraw5") is gone. The kernel
+/// takes it out of sysfs, and devtmpfs removes the node it made, before udev reports the
+/// removal.
+fn device_gone(name: &str) -> bool {
+    let class = if name.starts_with("hidraw") {
+        "hidraw"
+    } else if name.starts_with("event") || name.starts_with("js") {
+        "input"
+    } else {
+        return false;
+    };
+    !Path::new(&format!("/sys/class/{class}/{name}")).exists()
+}
+
+/// Remove the nodes left of the device named `name`, which is gone. devtmpfs only removes
+/// the nodes it made, so the node made in hiding the device, or moved aside, outlives it,
+/// and the next device given its name would get it, still hidden.
+fn remove_orphaned_nodes(name: &str, path: &str) {
+    for node in [path.to_string(), format!("{SOURCES_DIR}/{name}")] {
+        let is_node = fs::symlink_metadata(&node).is_ok_and(|m| m.file_type().is_char_device());
+        if !is_node {
+            continue;
+        }
+        log::debug!("Removing device node '{node}', its device is gone");
+        if let Err(e) = fs::remove_file(&node) {
+            log::warn!("Failed to remove device node {node}: {e}");
+        }
+    }
+}
+
+/// Drop what hiding the device named `name` (e.g. "hidraw5") left once it is gone: its
+/// rules, its node and its record, so that the next device given its name starts clean.
+/// Nothing is done while a device of that name is there.
+pub fn forget_removed_device(name: &str) {
+    if !device_gone(name) {
+        return;
+    }
+    remove_hide_rules(name);
+    restore_hidden_node(name, None);
+}
+
 /// Give a hidden node back its path and its attributes. `extra_key` is a path the caller
-/// knew the device by, which may differ from the node path.
+/// knew the device by, which may differ from the node path. A node whose device is gone
+/// is removed instead.
 fn restore_hidden_node(name: &str, extra_key: Option<&str>) {
     let record = read_hidden_record(name);
     let dst_path = record
         .as_ref()
         .map(|(path, _)| path.clone())
         .unwrap_or_else(|| restored_node_path(name));
+
+    if device_gone(name) {
+        remove_orphaned_nodes(name, &dst_path);
+        if let Ok(mut saved) = SAVED_PERMISSIONS.lock() {
+            saved.remove(&dst_path);
+            if let Some(key) = extra_key {
+                saved.remove(key);
+            }
+        }
+        forget_hidden_node(name);
+        return;
+    }
 
     // Move the device back before touching attributes, as they apply to the restored node.
     let src_path = format!("{SOURCES_DIR}/{name}");
