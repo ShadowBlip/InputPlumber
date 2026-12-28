@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{str::FromStr, time::Duration};
 
 use tokio::sync::mpsc;
 use zbus::{fdo, message::Header, Connection};
@@ -201,7 +201,7 @@ impl ManagerInterface {
             "org.shadowblip.InputPlumber.CreateTargetDevice",
         )
         .await?;
-        let Ok(kind) = TargetDeviceTypeId::try_from(kind.as_str()) else {
+        let Ok(kind) = TargetDeviceTypeId::from_str(kind.as_str()) else {
             return Err(fdo::Error::InvalidArgs(format!(
                 "Invalid target device type: {kind}."
             )));

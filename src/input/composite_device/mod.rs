@@ -11,6 +11,7 @@ use std::{
     error::Error,
     io,
     path::Path,
+    str::FromStr,
     time::Instant,
 };
 
@@ -2003,7 +2004,7 @@ impl CompositeDevice {
             let target_devices = target_devices
                 .iter()
                 .filter_map(|kind| {
-                    let res = TargetDeviceTypeId::try_from(kind.as_str());
+                    let res = TargetDeviceTypeId::from_str(kind.as_str());
                     if res.is_err() {
                         log::warn!("Skipping unsupported target device in profile: {kind}");
                         None

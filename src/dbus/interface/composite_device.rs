@@ -205,7 +205,7 @@ impl CompositeDeviceInterface {
         .await?;
         let mut target_device_type_ids = Vec::with_capacity(target_device_types.len());
         for kind in target_device_types {
-            let type_id = kind.as_str().try_into().map_err(|_| {
+            let type_id = kind.as_str().parse().map_err(|_| {
                 fdo::Error::InvalidArgs(format!("Invalid target device type: {kind}"))
             })?;
             target_device_type_ids.push(type_id);
