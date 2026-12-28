@@ -78,7 +78,29 @@ pub enum InterceptMode {
 
 /// The minimum time permitted between DOWN and UP button events for
 /// userspace to see a valid input.
-const MIN_EVENT_TIME: Duration = Duration::from_millis(16);
+const MIN_EVENT_TIME: Duration = Duration::from_millis(34);
+
+/// Longer floor for buttons where firmware reports a short pulse instead of
+/// a real hold, so slow userspace can still see the press.
+const PULSE_MIN_EVENT_TIME: Duration = Duration::from_millis(90);
+
+/// Returns the minimum time permitted between DOWN and UP events for the
+/// given capability.
+fn min_event_time(capability: &Capability) -> Duration {
+    if let Capability::Gamepad(Gamepad::Button(button)) = capability {
+        if matches!(
+            button,
+            GamepadButton::Guide
+                | GamepadButton::Keyboard
+                | GamepadButton::QuickAccess
+                | GamepadButton::QuickAccess2
+                | GamepadButton::Screenshot
+        ) {
+            return PULSE_MIN_EVENT_TIME;
+        }
+    }
+    MIN_EVENT_TIME
+}
 
 /// How long to keep trying to add a source device that another process is holding.
 const DEVICE_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1172,7 +1194,7 @@ impl CompositeDevice {
             log::debug!("Event emitted too quickly. Delaying emission.");
             let tx = self.tx.clone();
             tokio::task::spawn(async move {
-                tokio::time::sleep(MIN_EVENT_TIME).await;
+                tokio::time::sleep(min_event_time(&cap)).await;
                 if let Err(e) = tx.send(CompositeCommand::WriteEvent(event)).await {
                     log::error!("Failed to send delayed event command: {:?}", e);
                 }
@@ -1187,7 +1209,7 @@ impl CompositeDevice {
         // Spawn a task to remove the event from recent translated
         let tx = self.tx.clone();
         tokio::task::spawn(async move {
-            tokio::time::sleep(MIN_EVENT_TIME).await;
+            tokio::time::sleep(min_event_time(&cap)).await;
             if let Err(e) = tx.send(CompositeCommand::RemoveRecentEvent(cap)).await {
                 log::error!("Failed to send remove recent event command: {:?}", e);
             }
@@ -1473,7 +1495,7 @@ impl CompositeDevice {
                 log::debug!("Event emitted too quickly. Delaying emission.");
                 let tx = self.tx.clone();
                 tokio::task::spawn(async move {
-                    tokio::time::sleep(MIN_EVENT_TIME).await;
+                    tokio::time::sleep(min_event_time(&cap)).await;
                     if let Err(e) = tx.send(CompositeCommand::HandleEvent(event)).await {
                         log::error!("Failed to send delayed event command: {:?}", e);
                     }
@@ -1488,7 +1510,7 @@ impl CompositeDevice {
             // Spawn a task to remove the event from recent translated
             let tx = self.tx.clone();
             tokio::task::spawn(async move {
-                tokio::time::sleep(MIN_EVENT_TIME).await;
+                tokio::time::sleep(min_event_time(&cap)).await;
                 if let Err(e) = tx.send(CompositeCommand::RemoveRecentEvent(cap)).await {
                     log::error!("Failed to send remove recent event command: {:?}", e);
                 }
