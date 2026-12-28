@@ -19,6 +19,7 @@ use std::{
     env,
     error::Error,
     io,
+    str::FromStr,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -53,7 +54,6 @@ use super::{
     output_event::OutputEvent,
 };
 
-use std::convert::TryFrom;
 use std::fmt::Display;
 
 use self::client::TargetDeviceClient;
@@ -289,10 +289,10 @@ impl Display for TargetDeviceTypeId {
     }
 }
 
-impl TryFrom<&str> for TargetDeviceTypeId {
-    type Error = bool;
+impl FromStr for TargetDeviceTypeId {
+    type Err = bool;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let supported_types = TargetDeviceTypeId::supported_types();
         for supported_type in supported_types {
             if supported_type.id == value {
@@ -943,34 +943,34 @@ impl TargetDevice {
     /// such as an input profile. E.g. "xb360", "xbox-elite", "ds5-edge"
     pub fn _type_identifiers(&self) -> Vec<TargetDeviceTypeId> {
         match self {
-            TargetDevice::Null => vec!["null".try_into().unwrap()],
-            TargetDevice::DBus(_) => vec!["dbus".try_into().unwrap()],
-            TargetDevice::Debug(_) => vec!["debug".try_into().unwrap()],
+            TargetDevice::Null => vec!["null".parse().unwrap()],
+            TargetDevice::DBus(_) => vec!["dbus".parse().unwrap()],
+            TargetDevice::Debug(_) => vec!["debug".parse().unwrap()],
             TargetDevice::DualSense(_) => vec![
-                "ds5".try_into().unwrap(),
-                "ds5-usb".try_into().unwrap(),
-                "ds5-bt".try_into().unwrap(),
-                "ds5-edge".try_into().unwrap(),
-                "ds5-edge-usb".try_into().unwrap(),
-                "ds5-edge-bt".try_into().unwrap(),
+                "ds5".parse().unwrap(),
+                "ds5-usb".parse().unwrap(),
+                "ds5-bt".parse().unwrap(),
+                "ds5-edge".parse().unwrap(),
+                "ds5-edge-usb".parse().unwrap(),
+                "ds5-edge-bt".parse().unwrap(),
             ],
-            TargetDevice::HoripadSteam(_) => vec!["hori-steam".try_into().unwrap()],
-            TargetDevice::Ultimate2Wireless(_) => vec!["8bitdo-u2".try_into().unwrap()],
-            TargetDevice::Keyboard(_) => vec!["keyboard".try_into().unwrap()],
-            TargetDevice::Mouse(_) => vec!["mouse".try_into().unwrap()],
-            TargetDevice::SteamDeck(_) => vec!["deck".try_into().unwrap()],
-            TargetDevice::SteamDeckUhid(_) => vec!["deck-uhid".try_into().unwrap()],
-            TargetDevice::Touchpad(_) => vec!["touchpad".try_into().unwrap()],
-            TargetDevice::Touchscreen(_) => vec!["touchscreen".try_into().unwrap()],
+            TargetDevice::HoripadSteam(_) => vec!["hori-steam".parse().unwrap()],
+            TargetDevice::Ultimate2Wireless(_) => vec!["8bitdo-u2".parse().unwrap()],
+            TargetDevice::Keyboard(_) => vec!["keyboard".parse().unwrap()],
+            TargetDevice::Mouse(_) => vec!["mouse".parse().unwrap()],
+            TargetDevice::SteamDeck(_) => vec!["deck".parse().unwrap()],
+            TargetDevice::SteamDeckUhid(_) => vec!["deck-uhid".parse().unwrap()],
+            TargetDevice::Touchpad(_) => vec!["touchpad".parse().unwrap()],
+            TargetDevice::Touchscreen(_) => vec!["touchscreen".parse().unwrap()],
             TargetDevice::XBoxController(_) => {
                 vec![
-                    "xb360".try_into().unwrap(),
-                    "gamepad".try_into().unwrap(),
-                    "xbox-elite".try_into().unwrap(),
-                    "xbox-series".try_into().unwrap(),
+                    "xb360".parse().unwrap(),
+                    "gamepad".parse().unwrap(),
+                    "xbox-elite".parse().unwrap(),
+                    "xbox-series".parse().unwrap(),
                 ]
             }
-            TargetDevice::UnifiedGamepad(_) => vec!["unified-gamepad".try_into().unwrap()],
+            TargetDevice::UnifiedGamepad(_) => vec!["unified-gamepad".parse().unwrap()],
         }
     }
 

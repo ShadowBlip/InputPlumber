@@ -1,4 +1,4 @@
-use std::{collections::HashMap, error::Error, time::Duration};
+use std::{collections::HashMap, error::Error, str::FromStr, time::Duration};
 
 use futures::StreamExt;
 use packed_struct::PackedStruct;
@@ -99,7 +99,7 @@ impl DeviceTestMenu {
                 .await?;
             let device_type = target_device.device_type().await?;
             let device_type =
-                TargetDeviceTypeId::try_from(device_type.as_str()).map_err(|e| e.to_string())?;
+                TargetDeviceTypeId::from_str(device_type.as_str()).map_err(|e| e.to_string())?;
             target_device_types.push(device_type);
         }
 

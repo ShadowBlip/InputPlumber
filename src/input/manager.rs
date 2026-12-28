@@ -3,6 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     error::Error,
     path::PathBuf,
+    str::FromStr,
     time::Duration,
 };
 
@@ -833,7 +834,7 @@ impl Manager {
         persistent_id: Option<&str>,
     ) -> Result<(String, TargetDevice), Box<dyn Error>> {
         log::trace!("Creating target device: {kind}");
-        let Ok(target_id) = TargetDeviceTypeId::try_from(kind) else {
+        let Ok(target_id) = TargetDeviceTypeId::from_str(kind) else {
             return Err("Invalid target device ID".to_string().into());
         };
 
@@ -911,7 +912,7 @@ impl Manager {
                     return Err(err);
                 }
             };
-            let Some(target_type) = TargetDeviceTypeId::try_from(target_type.as_str()).ok() else {
+            let Some(target_type) = TargetDeviceTypeId::from_str(target_type.as_str()).ok() else {
                 let err = ManagerError::AttachTargetDeviceFailed(
                     "Target device returned an invalid device type!".into(),
                 );
@@ -989,7 +990,7 @@ impl Manager {
             let Ok(kind) = target.get_type().await else {
                 continue;
             };
-            let Ok(target_type) = TargetDeviceTypeId::try_from(kind.as_str()) else {
+            let Ok(target_type) = TargetDeviceTypeId::from_str(kind.as_str()) else {
                 continue;
             };
             if target_type.is_gamepad() {
@@ -1056,7 +1057,7 @@ impl Manager {
         let mut target_devices = Vec::new();
         if let Some(target_devices_config) = target_types {
             for kind in target_devices_config {
-                let Ok(target_id) = TargetDeviceTypeId::try_from(kind.as_str()) else {
+                let Ok(target_id) = TargetDeviceTypeId::from_str(kind.as_str()) else {
                     return Err("Invalid target device ID".to_string().into());
                 };
                 target_devices.push(target_id);
