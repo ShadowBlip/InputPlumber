@@ -37,6 +37,15 @@
   </interface>
   <interface name="org.shadowblip.Input.Source.LEDDevice">
     <!--
+     The current effect of the LED. Only available on LEDs that support effects.
+     -->
+    <property name="Effect" type="s" access="readwrite"/>
+    <!--
+     The effects the LED supports (e.g. monocolor, breathe, rainbow). Only
+     available on LEDs that support effects.
+     -->
+    <property name="Effects" type="as" access="read"/>
+    <!--
      Returns the human readable name of the device (e.g. XBox 360 Pad)
      -->
     <property name="Id" type="s" access="read"/>

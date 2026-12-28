@@ -81,7 +81,6 @@ pub struct LedMultiColor {
     current_brightness: u8,
     #[allow(dead_code)]
     current_color: Vec<HashMap<ColorType, u8>>,
-    #[allow(dead_code)]
     device_info: UdevDevice,
     max_brightness: u8,
     multi_index_map: Vec<ColorType>,
@@ -171,6 +170,26 @@ impl LedMultiColor {
             self.brightness_path.as_path(),
             brightness.to_string().as_str(),
         )?;
+        Ok(())
+    }
+
+    /// Returns the effects the LED supports (e.g. monocolor, breathe, rainbow)
+    pub fn get_effects(&self) -> Result<Vec<String>, LedMcError> {
+        let path = PathBuf::from(self.device_info.syspath().as_str()).join("effect_index");
+        let effects = read_to_string(path)?;
+        Ok(effects.split_whitespace().map(String::from).collect())
+    }
+
+    /// Returns the current effect of the LED
+    pub fn get_effect(&self) -> Result<String, LedMcError> {
+        let path = PathBuf::from(self.device_info.syspath().as_str()).join("effect");
+        Ok(read_to_string(path)?.trim().to_string())
+    }
+
+    /// Sets the effect of the LED. The kernel driver rejects unsupported effects.
+    pub fn set_effect(&self, effect: &str) -> Result<(), LedMcError> {
+        let path = PathBuf::from(self.device_info.syspath().as_str()).join("effect");
+        fs::write(path, effect)?;
         Ok(())
     }
 
