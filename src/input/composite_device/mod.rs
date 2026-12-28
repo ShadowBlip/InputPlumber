@@ -39,6 +39,7 @@ use crate::{
             value::{InputValue, TranslationError},
             Event,
         },
+        idle::{is_source_event_activity, ACTIVITY_NOTIFY_INTERVAL},
         output_capability::OutputCapability,
         output_event::UinputOutputEvent,
         source::{
@@ -194,6 +195,8 @@ pub struct CompositeDevice {
     ///  - KEY   - Target capability
     ///  - VALUE - Source capability
     exclusive_inputs: HashMap<Capability, Capability>,
+    /// Last time source activity was reported to the manager, keyed by source device id.
+    last_activity_notifications: HashMap<String, Instant>,
 }
 
 impl CompositeDevice {
@@ -250,6 +253,7 @@ impl CompositeDevice {
             intercept_active_inputs: Vec::new(),
             active_inputs: Vec::new(),
             exclusive_inputs: HashMap::new(),
+            last_activity_notifications: HashMap::new(),
         };
 
         // Load the capability map if one was defined
@@ -762,6 +766,7 @@ impl CompositeDevice {
 
         // Convert the event into a NativeEvent
         let Event::Native(mut event) = raw_event;
+        self.notify_source_activity(&device_id, &event);
         let cap = event.as_capability();
         log::trace!("Event capability: {:?}", cap);
 
@@ -800,6 +805,28 @@ impl CompositeDevice {
         self.handle_event(event).await?;
 
         Ok(())
+    }
+
+    fn notify_source_activity(&mut self, device_id: &str, event: &NativeEvent) {
+        if !is_source_event_activity(event) {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last_activity_notifications
+            .get(device_id)
+            .is_some_and(|last| now.duration_since(*last) < ACTIVITY_NOTIFY_INTERVAL)
+        {
+            return;
+        }
+        let command = ManagerCommand::SourceActivity {
+            device_id: device_id.to_owned(),
+        };
+        if self.manager.try_send(command).is_err() {
+            return;
+        }
+        self.last_activity_notifications
+            .insert(device_id.to_owned(), now);
     }
 
     /// Process a single output event from a target device.

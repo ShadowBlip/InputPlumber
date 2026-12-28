@@ -35,6 +35,7 @@ use crate::dbus::interface::{
 };
 use crate::dmi::{data::DMIData, get_cpu_info};
 use crate::input::{
+    idle::{configured_timeout, is_bluetooth_gamepad, IdleCommand, IdleMonitor},
     source::{evdev, hidraw, iio, led, tty},
     target::{TargetDevice, TargetDeviceTypeId},
 };
@@ -100,6 +101,9 @@ pub enum ManagerCommand {
     },
     TargetDeviceStopped {
         path: String,
+    },
+    SourceActivity {
+        device_id: String,
     },
     SourceDeviceStopped {
         composite_path: String,
@@ -194,6 +198,8 @@ pub struct Manager {
     /// Devices that udev has not finished initializing, keyed by
     /// (subsystem, sysname) with the recheck attempt count
     uninitialized_udev_devices: HashMap<(String, String), u32>,
+    /// Transmitter for the optional Bluetooth idle monitor
+    idle_tx: Option<mpsc::Sender<IdleCommand>>,
 }
 
 /// Returns the hidraw driver type for a source device, if one matches.
@@ -315,6 +321,7 @@ impl Manager {
             target_gamepad_order: vec![],
             target_gamepad_order_changing: false,
             uninitialized_udev_devices: HashMap::new(),
+            idle_tx: None,
         }
     }
 
@@ -325,6 +332,7 @@ impl Manager {
 
         log::debug!("Starting input manager task...");
 
+        self.start_idle_monitor();
         self.listen_on_dbus();
         let _ = tokio::join!(
             Self::discover_all_devices(&cmd_tx_all_devices),
@@ -333,6 +341,18 @@ impl Manager {
         );
 
         Ok(())
+    }
+
+    fn start_idle_monitor(&mut self) {
+        let Some(timeout) = configured_timeout() else {
+            return;
+        };
+
+        let (tx, rx) = mpsc::channel(1024);
+        self.idle_tx = Some(tx);
+        let monitor = IdleMonitor::new(self.dbus.connection().clone(), rx, timeout);
+        tokio::spawn(monitor.run());
+        log::info!("Bluetooth idle timeout enabled: {}s", timeout.as_secs());
     }
 
     /// Sends [ManagerCommand::RecheckUninitializedUdevDevices] after
@@ -516,6 +536,11 @@ impl Manager {
                             log::debug!("Failed to notify input manager to remove device from gamepad order: {e}");
                         }
                     });
+                }
+                ManagerCommand::SourceActivity { device_id } => {
+                    if let Some(tx) = &self.idle_tx {
+                        let _ = tx.try_send(IdleCommand::Activity { id: device_id });
+                    }
                 }
                 ManagerCommand::SourceDeviceStopped {
                     composite_path,
@@ -1483,6 +1508,18 @@ impl Manager {
         // Get the device id
         let id = device.get_id();
 
+        if subsystem == "input" && is_bluetooth_gamepad(&device) {
+            if let Some(tx) = &self.idle_tx {
+                let command = IdleCommand::DeviceAdded {
+                    id: id.clone(),
+                    name: dev_name.clone(),
+                    address: device.uniq().to_lowercase(),
+                    devnode: device.devnode(),
+                };
+                let _ = tx.try_send(command);
+            }
+        }
+
         // Create a DBus interface manager for the source device if one does not exist
         if !self.source_device_dbus_paths.contains_key(&id) {
             // Get the DBus path based on the device subsystem
@@ -1759,6 +1796,9 @@ impl Manager {
 
         // Signal that a source device was removed
         self.source_device_dbus_paths.remove(&id);
+        if let Some(tx) = &self.idle_tx {
+            let _ = tx.try_send(IdleCommand::DeviceRemoved { id: id.clone() });
+        }
         self.on_source_device_removed(device.into(), id).await?;
 
         Ok(())
