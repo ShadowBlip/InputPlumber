@@ -270,6 +270,12 @@ is the current list of environment variables that are used:
 | `HIDE_DEVICES_FROM_ROOT` | 0 | Try to hide the device from elevated processes by moving the device node to `/dev/inputplumber/sources`. |
 | `ENABLE_METRICS` | 0 | Enable input latency monitoring (debug builds only). Metrics can be viewed with `inputplumber device <id> target monitor <target>`. |
 | `INSECURE_DISABLE_POLKIT` | 0 | Disable polkit authorization (NOT RECOMMENDED) |
+| `BLUETOOTH_IDLE_TIMEOUT` | 0 | Disconnect Bluetooth gamepads after this many seconds without input. `0` disables it. |
+
+Set `BLUETOOTH_IDLE_TIMEOUT` to a positive number of seconds (for example `900`)
+to disconnect idle Bluetooth gamepads through BlueZ. Activity is tracked on the
+main evdev gamepad node. Touchpad and motion-sensor (gyroscope/accelerometer)
+nodes are separate evdev nodes and are not monitored.
 
 
 ### Troubleshooting
