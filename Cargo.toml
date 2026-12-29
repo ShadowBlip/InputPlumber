@@ -144,6 +144,7 @@ udev = { version = "0.9.3", features = ["mio"] }
 uhid-virt = "0.0.8"
 version-compare = "0.2.1"
 virtual-usb = { git = "https://github.com/ShadowBlip/virtual-usb-rs.git", rev = "5c4c551a23b56f627a36d6775a5876c174be9eb3" }
+whichever = { version = "0.11.0", default-features = false }
 xdg = "3.0.0"
 zbus = { version = "5.12.0", default-features = false, features = ["tokio"] }
 zbus_macros = "5.12.0"
