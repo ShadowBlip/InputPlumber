@@ -61,7 +61,10 @@ use self::{
     xpad_uhid::XpadUhid,
     zotac_zone::ZotacZone,
 };
-use super::{InputError, OutputError, SourceDeviceCompatible, SourceDriver, SourceDriverOptions};
+use super::{
+    client::SourceDeviceClient, InputError, OutputError, SourceDeviceCompatible, SourceDriver,
+    SourceDriverOptions,
+};
 
 /// List of available drivers
 #[derive(Clone, Debug)]
@@ -93,6 +96,7 @@ pub enum DriverType {
 }
 
 /// [HidRawDevice] represents an input device using the hidraw subsystem.
+#[whichever::dispatch(SourceDeviceCompatible, from = false)]
 #[derive(Debug)]
 pub enum HidRawDevice {
     AyaneoHaptics(SourceDriver<AyaneoHaptics>),
@@ -119,221 +123,6 @@ pub enum HidRawDevice {
     Ultimate2(SourceDriver<Ultimate2>),
     XpadUhid(SourceDriver<XpadUhid>),
     ZotacZone(SourceDriver<ZotacZone>),
-}
-
-impl SourceDeviceCompatible for HidRawDevice {
-    fn get_device_ref(&self) -> DeviceInfoRef<'_> {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.info_ref(),
-            HidRawDevice::Blocked(source_driver) => source_driver.info_ref(),
-            HidRawDevice::DualSense(source_driver) => source_driver.info_ref(),
-            HidRawDevice::Fts3528Touchscreen(source_driver) => source_driver.info_ref(),
-            HidRawDevice::GenericDevice(source_driver) => source_driver.info_ref(),
-            HidRawDevice::GpdMacroKeyboard(source_driver) => source_driver.info_ref(),
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.info_ref(),
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.info_ref(),
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGo(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.info_ref(),
-            HidRawDevice::LegionGoTouchpad(source_driver) => source_driver.info_ref(),
-            HidRawDevice::MsiClawController(source_driver) => source_driver.info_ref(),
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.info_ref(),
-            HidRawDevice::OxpHid(source_driver) => source_driver.info_ref(),
-            HidRawDevice::RogAlly(source_driver) => source_driver.info_ref(),
-            HidRawDevice::SteamDeck(source_driver) => source_driver.info_ref(),
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.info_ref(),
-            HidRawDevice::Ultimate2(source_driver) => source_driver.info_ref(),
-            HidRawDevice::XpadUhid(source_driver) => source_driver.info_ref(),
-            HidRawDevice::ZotacZone(source_driver) => source_driver.info_ref(),
-        }
-    }
-
-    fn get_id(&self) -> String {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_id(),
-            HidRawDevice::Blocked(source_driver) => source_driver.get_id(),
-            HidRawDevice::DualSense(source_driver) => source_driver.get_id(),
-            HidRawDevice::Fts3528Touchscreen(source_driver) => source_driver.get_id(),
-            HidRawDevice::GenericDevice(source_driver) => source_driver.get_id(),
-            HidRawDevice::GpdMacroKeyboard(source_driver) => source_driver.get_id(),
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.get_id(),
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_id(),
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGo(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_id(),
-            HidRawDevice::LegionGoTouchpad(source_driver) => source_driver.get_id(),
-            HidRawDevice::MsiClawController(source_driver) => source_driver.get_id(),
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.get_id(),
-            HidRawDevice::OxpHid(source_driver) => source_driver.get_id(),
-            HidRawDevice::RogAlly(source_driver) => source_driver.get_id(),
-            HidRawDevice::SteamDeck(source_driver) => source_driver.get_id(),
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.get_id(),
-            HidRawDevice::Ultimate2(source_driver) => source_driver.get_id(),
-            HidRawDevice::XpadUhid(source_driver) => source_driver.get_id(),
-            HidRawDevice::ZotacZone(source_driver) => source_driver.get_id(),
-        }
-    }
-
-    fn client(&self) -> super::client::SourceDeviceClient {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.client(),
-            HidRawDevice::Blocked(source_driver) => source_driver.client(),
-            HidRawDevice::DualSense(source_driver) => source_driver.client(),
-            HidRawDevice::Fts3528Touchscreen(source_driver) => source_driver.client(),
-            HidRawDevice::GenericDevice(source_driver) => source_driver.client(),
-            HidRawDevice::GpdMacroKeyboard(source_driver) => source_driver.client(),
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.client(),
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.client(),
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGo(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.client(),
-            HidRawDevice::LegionGoTouchpad(source_driver) => source_driver.client(),
-            HidRawDevice::MsiClawController(source_driver) => source_driver.client(),
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.client(),
-            HidRawDevice::OxpHid(source_driver) => source_driver.client(),
-            HidRawDevice::RogAlly(source_driver) => source_driver.client(),
-            HidRawDevice::SteamDeck(source_driver) => source_driver.client(),
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.client(),
-            HidRawDevice::Ultimate2(source_driver) => source_driver.client(),
-            HidRawDevice::XpadUhid(source_driver) => source_driver.client(),
-            HidRawDevice::ZotacZone(source_driver) => source_driver.client(),
-        }
-    }
-
-    async fn run(self) -> Result<(), Box<dyn Error>> {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.run().await,
-            HidRawDevice::Blocked(source_driver) => source_driver.run().await,
-            HidRawDevice::DualSense(source_driver) => source_driver.run().await,
-            HidRawDevice::Fts3528Touchscreen(source_driver) => source_driver.run().await,
-            HidRawDevice::GenericDevice(source_driver) => source_driver.run().await,
-            HidRawDevice::GpdMacroKeyboard(source_driver) => source_driver.run().await,
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.run().await,
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.run().await,
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGo(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGo2(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.run().await,
-            HidRawDevice::LegionGoTouchpad(source_driver) => source_driver.run().await,
-            HidRawDevice::MsiClawController(source_driver) => source_driver.run().await,
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.run().await,
-            HidRawDevice::OxpHid(source_driver) => source_driver.run().await,
-            HidRawDevice::RogAlly(source_driver) => source_driver.run().await,
-            HidRawDevice::SteamDeck(source_driver) => source_driver.run().await,
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.run().await,
-            HidRawDevice::Ultimate2(source_driver) => source_driver.run().await,
-            HidRawDevice::XpadUhid(source_driver) => source_driver.run().await,
-            HidRawDevice::ZotacZone(source_driver) => source_driver.run().await,
-        }
-    }
-
-    fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::Blocked(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::DualSense(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::Fts3528Touchscreen(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::GenericDevice(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::GpdMacroKeyboard(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGo(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::LegionGoTouchpad(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::MsiClawController(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::OxpHid(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::RogAlly(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::SteamDeck(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::Ultimate2(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::XpadUhid(source_driver) => source_driver.get_capabilities(),
-            HidRawDevice::ZotacZone(source_driver) => source_driver.get_capabilities(),
-        }
-    }
-
-    fn get_output_capabilities(&self) -> Result<Vec<OutputCapability>, OutputError> {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::Blocked(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::DualSense(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::Fts3528Touchscreen(source_driver) => {
-                source_driver.get_output_capabilities()
-            }
-            HidRawDevice::GenericDevice(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::GpdMacroKeyboard(source_driver) => {
-                source_driver.get_output_capabilities()
-            }
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::LegionGo(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::LegionGoSTouchpad(source_driver) => {
-                source_driver.get_output_capabilities()
-            }
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::LegionGoTouchpad(source_driver) => {
-                source_driver.get_output_capabilities()
-            }
-            HidRawDevice::MsiClawController(source_driver) => {
-                source_driver.get_output_capabilities()
-            }
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::OxpHid(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::RogAlly(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::SteamDeck(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::Ultimate2(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::XpadUhid(source_driver) => source_driver.get_output_capabilities(),
-            HidRawDevice::ZotacZone(source_driver) => source_driver.get_output_capabilities(),
-        }
-    }
-
-    fn get_device_path(&self) -> String {
-        match self {
-            HidRawDevice::AyaneoHaptics(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::Blocked(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::DualSense(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::Fts3528Touchscreen(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::GenericDevice(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::GpdMacroKeyboard(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::GpdTouchpad2023(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::GpdTouchpad2024(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::HoripadSteam(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGo(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGo2(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGoSImu(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGoSTouchpad(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGoSXInput(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::LegionGoTouchpad(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::MsiClawController(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::OrangePiNeo(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::OxpHid(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::RogAlly(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::SteamDeck(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::Vader4Pro(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::Ultimate2(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::XpadUhid(source_driver) => source_driver.get_device_path(),
-            HidRawDevice::ZotacZone(source_driver) => source_driver.get_device_path(),
-        }
-    }
 }
 
 impl HidRawDevice {

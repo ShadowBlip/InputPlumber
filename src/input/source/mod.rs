@@ -561,6 +561,7 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
     }
 }
 
+#[whichever::dispatchable]
 pub(crate) trait SourceDeviceCompatible {
     /// Returns a copy of the UdevDevice
     fn get_device_ref(&self) -> DeviceInfoRef<'_>;
@@ -628,6 +629,38 @@ pub(crate) trait SourceDeviceCompatible {
 
     /// Returns the full path to the device handler (e.g. /dev/input/event3, /dev/hidraw0)
     fn get_device_path(&self) -> String;
+}
+
+impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDeviceCompatible
+    for SourceDriver<T>
+{
+    fn get_device_ref(&self) -> DeviceInfoRef<'_> {
+        SourceDriver::info_ref(self)
+    }
+
+    fn get_id(&self) -> String {
+        SourceDriver::get_id(self)
+    }
+
+    fn client(&self) -> SourceDeviceClient {
+        SourceDriver::client(self)
+    }
+
+    async fn run(self) -> Result<(), Box<dyn Error>> {
+        SourceDriver::run(self).await
+    }
+
+    fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
+        SourceDriver::get_capabilities(self)
+    }
+
+    fn get_output_capabilities(&self) -> Result<Vec<OutputCapability>, OutputError> {
+        SourceDriver::get_output_capabilities(self)
+    }
+
+    fn get_device_path(&self) -> String {
+        SourceDriver::get_device_path(self)
+    }
 }
 
 /// A [SourceDevice] is any physical input device that emits input events
