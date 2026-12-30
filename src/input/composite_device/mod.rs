@@ -2409,25 +2409,51 @@ mod button_tests {
 
     #[test]
     fn claw_tap_and_hold() {
-        let CapabilityMapConfig::V1(map) = CapabilityMapConfig::from_yaml(
+        check_timing(
             include_str!(
                 "../../../rootfs/usr/share/inputplumber/capability_maps/msiclaw_type1.yaml"
-            )
-            .into(),
-        )
-        .unwrap() else {
-            panic!()
+            ),
+            &["Guide", "QuickAccess", "QuickAccessF16"],
+        );
+    }
+
+    #[test]
+    fn ally_tap_and_hold() {
+        check_timing(
+            include_str!("../../../rootfs/usr/share/inputplumber/capability_maps/ally_type1.yaml"),
+            &[
+                "Control Center (Short)",
+                "Armory Crate (Short)",
+                "Armory Crate (Short F19)",
+            ],
+        );
+    }
+
+    #[test]
+    fn xbox_ally_tap_and_hold() {
+        check_timing(
+            include_str!("../../../rootfs/usr/share/inputplumber/capability_maps/ally_type2.yaml"),
+            &["Library (Right Short)"],
+        );
+    }
+
+    fn check_timing(yaml: &str, timed_names: &[&str]) {
+        let CapabilityMapConfig::V1(map) = CapabilityMapConfig::from_yaml(yaml.into()).unwrap()
+        else {
+            panic!("expected v1 capability map")
         };
-        let mut names = HashSet::new();
+        let mut expected: HashSet<_> = timed_names.iter().copied().collect();
         for mapping in map.mapping {
-            assert!(names.insert(mapping.name.clone()));
-            if !matches!(
-                mapping.name.as_str(),
-                "Guide" | "QuickAccess" | "QuickAccessF16"
-            ) {
+            if !timed_names.contains(&mapping.name.as_str()) {
                 assert_eq!(mapping.min_press_ms, None);
                 continue;
             }
+            assert!(
+                expected.remove(mapping.name.as_str()),
+                "duplicate mapping {}",
+                mapping.name
+            );
+            assert_eq!(mapping.min_press_ms, Some(80));
             let minimum = Duration::from_millis(mapping.min_press_ms.unwrap().into());
             let cap: Capability = mapping.target_event.into();
             let mut button = TimedButton::default();
@@ -2440,13 +2466,14 @@ mod button_tests {
                 );
             }
             assert!(button.take_ready(start).unwrap().pressed());
-            assert!(button.take_ready(at(109)).is_none());
-            assert!(!button.take_ready(at(110)).unwrap().pressed());
-            assert!(button.take_ready(at(125)).is_none());
-            assert!(button.take_ready(at(126)).unwrap().pressed());
+            assert!(button.take_ready(at(79)).is_none());
+            assert!(!button.take_ready(at(80)).unwrap().pressed());
+            assert!(button.take_ready(at(95)).is_none());
+            assert!(button.take_ready(at(96)).unwrap().pressed());
             assert!(button.take_ready(at(500)).is_none());
             button.enqueue(NativeEvent::new(cap, InputValue::Bool(false)), minimum);
             assert!(!button.take_ready(at(501)).unwrap().pressed());
         }
+        assert!(expected.is_empty(), "missing mappings {expected:?}");
     }
 }

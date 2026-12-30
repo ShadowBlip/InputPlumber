@@ -26,6 +26,7 @@ mapping:
       gamepad:
         button: LeftPaddle2
   - name: Library (Right Short)
+    min_press_ms: 80
     source_events:
       - keyboard: KeyProg1
     target_event:

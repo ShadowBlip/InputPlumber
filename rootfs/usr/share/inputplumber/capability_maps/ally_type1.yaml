@@ -14,6 +14,7 @@ id: aly1
 # List of mapped events that are activated by a specific set of activation keys.
 mapping:
   - name: Control Center (Short)
+    min_press_ms: 80
     source_events:
       - keyboard: KeyF16
     target_event:
@@ -34,12 +35,14 @@ mapping:
       gamepad:
         button: Keyboard
   - name: Armory Crate (Short)
+    min_press_ms: 80
     source_events:
       - keyboard: KeyProg1
     target_event:
       gamepad:
         button: QuickAccess
-  - name: Armory Crate (Short)
+  - name: Armory Crate (Short F19)
+    min_press_ms: 80
     source_events:
       - keyboard: KeyF19
     target_event:
