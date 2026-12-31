@@ -16,7 +16,7 @@ use crate::{
         capability::{Capability, Gamepad, GamepadAxis, GamepadButton, GamepadTrigger},
         composite_device::client::CompositeDeviceClient,
         event::{
-            native::NativeEvent,
+            native::{NativeEvent, ScheduledNativeEvent},
             value::{denormalize_signed_value_u8, denormalize_unsigned_value_u8, InputValue},
         },
         output_event::OutputEvent,
@@ -49,6 +49,7 @@ pub struct PsGuitarDevice {
     dpad_right: bool,
     is_open: bool,
     last_written: Option<[u8; 27]>,
+    queued_events: Vec<ScheduledNativeEvent>,
 }
 
 impl PsGuitarDevice {
@@ -64,6 +65,7 @@ impl PsGuitarDevice {
             dpad_right: false,
             is_open: false,
             last_written: None,
+            queued_events: Vec::new(),
         })
     }
 
@@ -237,6 +239,12 @@ impl PsGuitarDevice {
 impl TargetInputDevice for PsGuitarDevice {
     fn write_event(&mut self, event: NativeEvent) -> Result<(), InputError> {
         log::trace!("Received event: {event:?}");
+        let cap = event.as_capability();
+        if cap == Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess)) {
+            self.queued_events
+                .extend(ScheduledNativeEvent::quick_access_chord(&event));
+            return Ok(());
+        }
         self.update_state(event);
         Ok(())
     }
@@ -256,6 +264,7 @@ impl TargetInputDevice for PsGuitarDevice {
             Capability::Gamepad(Gamepad::Button(GamepadButton::LeftStick)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::LeftTrigger)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::North)),
+            Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::RightBumper)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::RightStick)),
             Capability::Gamepad(Gamepad::Button(GamepadButton::RightTrigger)),
@@ -265,6 +274,10 @@ impl TargetInputDevice for PsGuitarDevice {
             Capability::Gamepad(Gamepad::Button(GamepadButton::West)),
             Capability::Gamepad(Gamepad::Trigger(GamepadTrigger::LeftTrigger)),
         ])
+    }
+
+    fn scheduled_events(&mut self) -> Option<Vec<ScheduledNativeEvent>> {
+        Some(std::mem::take(&mut self.queued_events))
     }
 
     fn stop(&mut self) -> Result<(), InputError> {
