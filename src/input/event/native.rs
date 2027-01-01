@@ -6,6 +6,10 @@ use crate::input::capability::{Capability, Gamepad, GamepadButton};
 
 use super::{context::EventContext, evdev::EvdevEvent, value::InputValue};
 
+// The minimum interval between button events must wait between
+// each other for chords.
+const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
+
 /// A native event represents an InputPlumber event
 #[derive(Debug, Clone)]
 pub struct NativeEvent {
@@ -192,6 +196,28 @@ impl ScheduledNativeEvent {
             event,
             scheduled_time: timestamp,
             wait_time,
+        }
+    }
+
+    pub fn quick_access_chord(event: &NativeEvent) -> [Self; 2] {
+        let pressed = event.pressed();
+        let guide = NativeEvent::new(
+            Capability::Gamepad(Gamepad::Button(GamepadButton::Guide)),
+            event.get_value(),
+        );
+        let south = NativeEvent::new(
+            Capability::Gamepad(Gamepad::Button(GamepadButton::South)),
+            event.get_value(),
+        );
+
+        if pressed {
+            let guide = Self::new(guide, Duration::from_millis(0));
+            let south = Self::new(south, MIN_CHORD_TIME);
+            [guide, south]
+        } else {
+            let guide = Self::new(guide, MIN_CHORD_TIME * 3);
+            let south = Self::new(south, MIN_CHORD_TIME * 2);
+            [guide, south]
         }
     }
 

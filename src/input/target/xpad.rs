@@ -20,10 +20,6 @@ use crate::input::output_event::{OutputEvent, UinputOutputEvent};
 
 use super::{InputError, OutputError, TargetInputDevice, TargetOutputDevice};
 
-// The minimum interval between button events must wait between
-// each other for chords.
-const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
-
 #[derive(Debug)]
 pub struct XBoxController {
     device: VirtualDevice,
@@ -242,28 +238,8 @@ impl TargetInputDevice for XBoxController {
         //TODO: Remove these once we add target device profiles
         // Check for QuickAccess
         if cap == Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess)) {
-            let pressed = event.pressed();
-            let guide = NativeEvent::new(
-                Capability::Gamepad(Gamepad::Button(GamepadButton::Guide)),
-                event.get_value(),
-            );
-            let south = NativeEvent::new(
-                Capability::Gamepad(Gamepad::Button(GamepadButton::South)),
-                event.get_value(),
-            );
-
-            let (guide, south) = if pressed {
-                let guide = ScheduledNativeEvent::new(guide, Duration::from_millis(0));
-                let south = ScheduledNativeEvent::new(south, MIN_CHORD_TIME);
-                (guide, south)
-            } else {
-                let guide = ScheduledNativeEvent::new(guide, MIN_CHORD_TIME * 3);
-                let south = ScheduledNativeEvent::new(south, MIN_CHORD_TIME * 2);
-                (guide, south)
-            };
-
-            self.queued_events.push(guide);
-            self.queued_events.push(south);
+            self.queued_events
+                .extend(ScheduledNativeEvent::quick_access_chord(&event));
             return Ok(());
         }
         // Check for Screenshot
