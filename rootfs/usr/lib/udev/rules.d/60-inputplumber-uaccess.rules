@@ -3,3 +3,6 @@ SUBSYSTEM=="hidraw", KERNELS=="000[356]:28DE:*", MODE="0660", TAG+="uaccess"
 
 # Sony Controllers hidraw
 SUBSYSTEM=="hidraw", KERNELS=="000[356]:054C:*", MODE="0660", TAG+="uaccess"
+
+# Harmonix Guitar for PlayStation 3 hidraw
+SUBSYSTEM=="hidraw", KERNELS=="0003:12BA:0200.*", MODE="0660", TAG+="uaccess"

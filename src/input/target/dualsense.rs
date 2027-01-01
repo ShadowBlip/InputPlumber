@@ -2,13 +2,7 @@
 //! The DualSense implementation is based on the great work done by NeroReflex
 //! and the ROGueENEMY project:
 //! https://github.com/NeroReflex/ROGueENEMY/
-use std::{
-    cmp::Ordering,
-    error::Error,
-    fmt::Debug,
-    fs::File,
-    time::{Duration, Instant},
-};
+use std::{cmp::Ordering, error::Error, fmt::Debug, fs::File, time::Instant};
 
 use packed_struct::prelude::*;
 use uhid_virt::{Bus, CreateParams, StreamError, UHIDDevice};
@@ -96,10 +90,6 @@ impl DualSenseHardware {
         }
     }
 }
-
-// The minimum interval between button events must wait between
-// each other for chords.
-const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
 
 /// The [DualSenseDevice] is a target input device implementation that emulates
 /// a Playstation DualSense controller using uhid.
@@ -873,28 +863,8 @@ impl TargetInputDevice for DualSenseDevice {
         // Check for QuickAccess, create chord for event.
         // TODO: Remove this once we add target device profiles
         if cap == Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess)) {
-            let pressed = event.pressed();
-            let guide = NativeEvent::new(
-                Capability::Gamepad(Gamepad::Button(GamepadButton::Guide)),
-                event.get_value(),
-            );
-            let south = NativeEvent::new(
-                Capability::Gamepad(Gamepad::Button(GamepadButton::South)),
-                event.get_value(),
-            );
-
-            let (guide, south) = if pressed {
-                let guide = ScheduledNativeEvent::new(guide, Duration::from_millis(0));
-                let south = ScheduledNativeEvent::new(south, MIN_CHORD_TIME);
-                (guide, south)
-            } else {
-                let guide = ScheduledNativeEvent::new(guide, MIN_CHORD_TIME * 3);
-                let south = ScheduledNativeEvent::new(south, MIN_CHORD_TIME * 2);
-                (guide, south)
-            };
-
-            self.queued_events.push(guide);
-            self.queued_events.push(south);
+            self.queued_events
+                .extend(ScheduledNativeEvent::quick_access_chord(&event));
             return Ok(());
         }
         self.update_state(event);

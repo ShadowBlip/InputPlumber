@@ -6,6 +6,7 @@ pub mod dualsense;
 pub mod horipad_steam;
 pub mod keyboard;
 pub mod mouse;
+pub mod ps_guitar;
 pub mod steam_deck;
 pub mod steam_deck_uhid;
 pub mod touchpad;
@@ -62,6 +63,7 @@ use self::dbus::DBusDevice;
 use self::dualsense::{DualSenseDevice, DualSenseHardware};
 use self::keyboard::KeyboardDevice;
 use self::mouse::MouseDevice;
+use self::ps_guitar::PsGuitarDevice;
 use self::steam_deck::SteamDeckDevice;
 use self::touchpad::TouchpadDevice;
 use self::touchscreen::TouchscreenDevice;
@@ -217,6 +219,11 @@ impl TargetDeviceTypeId {
             TargetDeviceTypeId {
                 id: "gamepad",
                 name: "InputPlumber Gamepad",
+                device_class: TargetDeviceClass::Gamepad,
+            },
+            TargetDeviceTypeId {
+                id: "ps3-guitar",
+                name: crate::drivers::ps_guitar::PS3_NAME,
                 device_class: TargetDeviceClass::Gamepad,
             },
             TargetDeviceTypeId {
@@ -796,6 +803,7 @@ pub enum TargetDevice {
     HoripadSteam(TargetDriver<HoripadSteamDevice>),
     Keyboard(TargetDriver<KeyboardDevice>),
     Mouse(TargetDriver<MouseDevice>),
+    PsGuitar(TargetDriver<PsGuitarDevice>),
     SteamDeck(TargetDriver<SteamDeckDevice>),
     SteamDeckUhid(TargetDriver<SteamDeckUhidDevice>),
     Touchpad(TargetDriver<TouchpadDevice>),
@@ -905,6 +913,15 @@ impl TargetDevice {
                 let driver = TargetDriver::new_with_options(id, device, dbus, options);
                 Ok(Self::Mouse(driver))
             }
+            "ps3-guitar" => {
+                let device = PsGuitarDevice::new(persistent_id)?;
+                let options = TargetDriverOptions {
+                    poll_rate: Duration::from_millis(1),
+                    buffer_size: 2048,
+                };
+                let driver = TargetDriver::new_with_options(id, device, dbus, options);
+                Ok(Self::PsGuitar(driver))
+            }
             "touchpad" => {
                 let device = TouchpadDevice::new()?;
                 let options = TargetDriverOptions {
@@ -958,6 +975,7 @@ impl TargetDevice {
             TargetDevice::Ultimate2Wireless(_) => vec!["8bitdo-u2".try_into().unwrap()],
             TargetDevice::Keyboard(_) => vec!["keyboard".try_into().unwrap()],
             TargetDevice::Mouse(_) => vec!["mouse".try_into().unwrap()],
+            TargetDevice::PsGuitar(_) => vec!["ps3-guitar".try_into().unwrap()],
             TargetDevice::SteamDeck(_) => vec!["deck".try_into().unwrap()],
             TargetDevice::SteamDeckUhid(_) => vec!["deck-uhid".try_into().unwrap()],
             TargetDevice::Touchpad(_) => vec!["touchpad".try_into().unwrap()],
@@ -985,6 +1003,7 @@ impl TargetDevice {
             TargetDevice::Ultimate2Wireless(device) => Some(device.client()),
             TargetDevice::Keyboard(device) => Some(device.client()),
             TargetDevice::Mouse(device) => Some(device.client()),
+            TargetDevice::PsGuitar(device) => Some(device.client()),
             TargetDevice::SteamDeck(device) => Some(device.client()),
             TargetDevice::SteamDeckUhid(device) => Some(device.client()),
             TargetDevice::Touchpad(device) => Some(device.client()),
@@ -1005,6 +1024,7 @@ impl TargetDevice {
             TargetDevice::Ultimate2Wireless(device) => device.run().await,
             TargetDevice::Keyboard(device) => device.run().await,
             TargetDevice::Mouse(device) => device.run().await,
+            TargetDevice::PsGuitar(device) => device.run().await,
             TargetDevice::SteamDeck(device) => device.run().await,
             TargetDevice::SteamDeckUhid(device) => device.run().await,
             TargetDevice::Touchpad(device) => device.run().await,

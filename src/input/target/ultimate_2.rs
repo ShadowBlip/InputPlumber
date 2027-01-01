@@ -279,31 +279,11 @@ impl TargetInputDevice for Ultimate2WirelessDevice {
         log::trace!("Received event: {event:?}");
 
         let cap = event.as_capability();
-        let pressed = event.pressed();
 
         // TODO: Remove once we implement target device profiles
         if cap == Capability::Gamepad(Gamepad::Button(GamepadButton::QuickAccess)) {
-            let guide = NativeEvent::new(
-                Capability::Gamepad(Gamepad::Button(GamepadButton::Guide)),
-                event.get_value(),
-            );
-            let south = NativeEvent::new(
-                Capability::Gamepad(Gamepad::Button(GamepadButton::South)),
-                event.get_value(),
-            );
-
-            let (guide, south) = if pressed {
-                let guide = ScheduledNativeEvent::new(guide, Duration::from_millis(0));
-                let south = ScheduledNativeEvent::new(south, MIN_CHORD_TIME);
-                (guide, south)
-            } else {
-                let guide = ScheduledNativeEvent::new(guide, MIN_CHORD_TIME * 3);
-                let south = ScheduledNativeEvent::new(south, MIN_CHORD_TIME * 2);
-                (guide, south)
-            };
-
-            self.queued_events.push(guide);
-            self.queued_events.push(south);
+            self.queued_events
+                .extend(ScheduledNativeEvent::quick_access_chord(&event));
             return Ok(());
         }
 
