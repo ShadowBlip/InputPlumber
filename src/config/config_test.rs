@@ -18,6 +18,40 @@ const PURPLE: &str = "\x1b[35m";
 const CYAN: &str = "\x1b[36m";
 const ENDCOLOR: &str = "\x1b[0m";
 
+#[tokio::test]
+async fn check_dbus_system_service() -> Result<(), Box<dyn Error>> {
+    let bus_name = "org.shadowblip.InputPlumber";
+    let unit_name = "inputplumber.service";
+    let activation = fs::read_to_string(format!(
+        "./rootfs/usr/share/dbus-1/system-services/{bus_name}.service"
+    ))
+    .await?;
+
+    for required in [
+        "[D-BUS Service]",
+        &format!("Name={bus_name}"),
+        "User=root",
+        "Exec=/bin/false",
+        &format!("SystemdService={unit_name}"),
+    ] {
+        assert!(
+            activation.lines().any(|line| line == required),
+            "D-Bus service file is missing {required}"
+        );
+    }
+    assert!(!activation.contains("com.github.guelfey.Demo"));
+    assert!(!activation.contains("/tmp/dbus-demo-server"));
+
+    let unit = fs::read_to_string(format!("./rootfs/usr/lib/systemd/system/{unit_name}")).await?;
+    assert!(unit.lines().any(|line| line == "Type=dbus"));
+    let bus_name_setting = format!("BusName={bus_name}");
+    assert!(unit.lines().any(|line| line == bus_name_setting));
+    assert!(unit
+        .lines()
+        .any(|line| line == "ExecStart=/usr/bin/inputplumber"));
+    Ok(())
+}
+
 /// Test for validating that there is a device entry in the autostart hwdb file
 /// for every device with `auto_manage: true`.
 #[tokio::test]
