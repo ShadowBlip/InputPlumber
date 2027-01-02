@@ -177,14 +177,23 @@ impl ManagerInterface {
                 fdo::Error::InvalidFileContent("Failed to parse file".to_string())
             }
         })?;
+        let (sender, mut receiver) = mpsc::channel(1);
         self.tx
             .send_timeout(
-                ManagerCommand::CreateCompositeDevice { config: device },
+                ManagerCommand::CreateCompositeDevice {
+                    config: device,
+                    sender,
+                },
                 Duration::from_millis(500),
             )
             .await
             .map_err(|err| fdo::Error::Failed(err.to_string()))?;
-        Ok("".to_string())
+
+        receiver
+            .recv()
+            .await
+            .ok_or_else(|| fdo::Error::Failed("No response from manager".to_string()))?
+            .map_err(|err| fdo::Error::Failed(err.to_string()))
     }
 
     /// Create a target device of the given type. Returns the DBus path to

@@ -1,6 +1,6 @@
 use core::panic;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     error::Error,
     path::PathBuf,
     time::Duration,
@@ -11,7 +11,7 @@ use ::udev::MonitorBuilder;
 use mio::{Events, Interest, Poll, Token};
 use thiserror::Error;
 use tokio::{
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     task::{self, JoinSet},
 };
 use zbus::{fdo::ManagedObjects, zvariant::ObjectPath, Connection};
@@ -26,6 +26,7 @@ use crate::config::{
     CompositeDeviceConfig, SourceDevice,
 };
 use crate::dbus::interface::{
+    composite_device::CompositeDeviceInterface,
     source::{
         evdev::SourceEventDeviceInterface, hidraw::SourceHIDRawInterface,
         iio_imu::SourceIioImuInterface, led::SourceLedInterface, tty::SourceTtyInterface,
@@ -41,7 +42,7 @@ use crate::input::{
 use crate::udev::{
     self,
     device::{AttributeGetter, UdevDevice},
-    hide_device, HideFlag,
+    hide_device, unhide_device, HideFlag,
 };
 use crate::{
     constants::{BUS_PREFIX, BUS_SOURCES_PREFIX, BUS_TARGETS_PREFIX},
@@ -65,6 +66,8 @@ const VIRT_DEVICE_WHITELIST: &[&str] = &[
 
 #[derive(Error, Debug)]
 pub enum ManagerError {
+    #[error("failed to create composite device: {0}")]
+    CompositeDeviceNotCreated(String),
     #[error("failed to create target device")]
     CreateTargetDeviceFailed(String),
     #[error("failed to attach target device")]
@@ -84,6 +87,7 @@ pub enum ManagerCommand {
     },
     CreateCompositeDevice {
         config: CompositeDeviceConfig,
+        sender: mpsc::Sender<Result<String, ManagerError>>,
     },
     CreateTargetDevice {
         kind: TargetDeviceTypeId,
@@ -155,6 +159,8 @@ pub struct Manager {
     /// Mapping of source devices to their SourceDevice objects.
     /// E.g. {"evdev://event0": <SourceDevice>}
     source_devices: HashMap<String, SourceDevice>,
+    /// Discovered devices eligible for management, including unclaimed sources.
+    available_source_devices: BTreeMap<String, DeviceInfo>,
     /// Mapping of source devices to their [DBusInterfaceManager] that contains
     /// its dbus path and interfaces used.
     /// E.g. {"evdev://event0": <DBusInterfaceManager>}
@@ -196,6 +202,12 @@ pub struct Manager {
     uninitialized_udev_devices: HashMap<(String, String), u32>,
 }
 
+fn max_source_devices(config: &CompositeDeviceConfig) -> i32 {
+    config
+        .maximum_sources
+        .unwrap_or_else(|| i32::from(config.single_source.unwrap_or(false)))
+}
+
 /// Returns the hidraw driver type for a source device, if one matches.
 fn get_hidraw_driver_type(
     config: &CompositeDeviceConfig,
@@ -234,20 +246,20 @@ fn live_enumeration_id(id: &str) -> String {
 
 /// Hide the node before its driver opens it. Hiding a node that is already open leaves the
 /// driver reading a node that no longer exists.
-async fn hide_source_device(config: &CompositeDeviceConfig, device: &DeviceInfo) {
+async fn hide_source_device(config: &CompositeDeviceConfig, device: &DeviceInfo) -> bool {
     let matched = config.get_matching_device(device);
     let passthru = matched
         .as_ref()
         .and_then(|c| c.passthrough)
         .unwrap_or(false);
     if passthru {
-        return;
+        return false;
     }
 
     let DeviceInfo::Udev(device) = device;
     let subsystem = device.subsystem();
     if subsystem == "iio" || subsystem == "tty" {
-        return;
+        return false;
     }
 
     // The device should be hidden if either the udev device has the appropriate property set
@@ -269,8 +281,10 @@ async fn hide_source_device(config: &CompositeDeviceConfig, device: &DeviceInfo)
     log::debug!("Hiding device: {source_path}");
     if let Err(e) = hide_device(source_path.as_str(), flags).await {
         log::warn!("Failed to hide device '{source_path}': {e:?}");
+        return false;
     }
     log::debug!("Finished hiding device: {source_path}");
+    true
 }
 
 impl Manager {
@@ -278,8 +292,6 @@ impl Manager {
     pub fn new(conn: Connection) -> Manager {
         let path = format!("{BUS_PREFIX}/Manager");
         let dbus = DBusInterfaceManager::new(conn, path).expect("Manager path should be valid");
-
-        let (tx, rx) = mpsc::channel(BUFFER_SIZE);
 
         log::debug!("Loading DMI data");
         let dmi_data = get_dmi_data();
@@ -295,7 +307,12 @@ impl Manager {
         };
         log::debug!("Got CPU info: {cpu_info:?}");
 
-        Manager {
+        Self::with_system_info(dbus, dmi_data, cpu_info)
+    }
+
+    fn with_system_info(dbus: DBusInterfaceManager, dmi_data: DMIData, cpu_info: CpuInfo) -> Self {
+        let (tx, rx) = mpsc::channel(BUFFER_SIZE);
+        Self {
             dbus,
             dmi_data,
             cpu_info,
@@ -303,6 +320,7 @@ impl Manager {
             tx,
             composite_devices: HashMap::new(),
             source_devices: HashMap::new(),
+            available_source_devices: BTreeMap::new(),
             source_device_dbus_paths: HashMap::new(),
             source_devices_used: HashMap::new(),
             source_enumeration_ids: HashMap::new(),
@@ -381,9 +399,13 @@ impl Manager {
         while let Some(cmd) = self.rx.recv().await {
             log::debug!("Received command: {:?}", cmd);
             match cmd {
-                ManagerCommand::CreateCompositeDevice { config } => {
-                    if let Err(e) = self.create_composite_device(config).await {
-                        log::error!("Error creating composite device: {:?}", e);
+                ManagerCommand::CreateCompositeDevice { config, sender } => {
+                    let result = match self.create_composite_device(config).await {
+                        Ok(path) => Ok(path),
+                        Err(e) => Err(ManagerError::CompositeDeviceNotCreated(e.to_string())),
+                    };
+                    if let Err(e) = sender.send(result).await {
+                        log::debug!("Failed to send composite device response: {e:?}");
                     }
                 }
                 ManagerCommand::CompositeDeviceStopped(path) => {
@@ -773,56 +795,110 @@ impl Manager {
         }
     }
 
-    /// Create a new [CompositeDevice] from the given [CompositeDeviceConfig]
+    /// Create a new [CompositeDevice] from an explicit request.
     async fn create_composite_device(
         &mut self,
-        _config: CompositeDeviceConfig,
-    ) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-
-    /// Create a [CompositeDevice] from the given configuration
-    fn create_composite_device_from_config(
-        &mut self,
-        path: PathBuf,
-        config: &CompositeDeviceConfig,
-        device: DeviceInfo,
-        driver_type: Option<hidraw::DriverType>,
-    ) -> Result<CompositeDevice, Box<dyn Error>> {
-        // Lookup the capability map associated with this config if it exists
-        let capability_map = if let Some(map_id) = config.capability_map_id.clone() {
-            log::debug!("Found capability mapping in config: {map_id}");
-            let capability_map = load_capability_mappings();
-            capability_map.get(&map_id).cloned()
-        } else {
-            None
-        };
-
-        // Create a composite device to manage these devices
-        log::info!("Found matching source device for config {path:?}");
-        let config = config.clone();
-        let device = CompositeDevice::new(
-            self.dbus.connection().clone(),
-            self.tx.clone(),
-            config,
-            device,
-            self.next_composite_dbus_path()?,
-            capability_map,
-            driver_type,
-        )?;
-
-        // Check to see if there's already a CompositeDevice for
-        // these source devices.
-        // TODO: Should we allow multiple composite devices with the same source?
-        let source_device_ids = device.get_source_devices_used();
-        for (id, path) in self.source_devices_used.iter() {
-            if !source_device_ids.contains(id) {
-                continue;
-            }
-            return Err(format!("Source device '{id}' already in use by {path}").into());
+        config: CompositeDeviceConfig,
+    ) -> Result<String, Box<dyn Error>> {
+        if config.version != 1 || config.kind != "CompositeDevice" || config.name.trim().is_empty()
+        {
+            return Err("Expected a version 1 CompositeDevice configuration with a name".into());
+        }
+        if !config.has_valid_matches(&self.dmi_data, &self.cpu_info) {
+            return Err("Composite device configuration does not match this system".into());
         }
 
-        Ok(device)
+        let mut sources: Vec<(DeviceInfo, SourceDevice, Option<hidraw::DriverType>)> = Vec::new();
+        let max_sources = max_source_devices(&config);
+        for (id, device) in &self.available_source_devices {
+            if max_sources > 0 && sources.len() >= max_sources as usize {
+                break;
+            }
+            if self.source_devices_used.contains_key(id) {
+                continue;
+            }
+            let Some(source) = config.get_matching_device(device) else {
+                continue;
+            };
+            if source.ignore.unwrap_or(false)
+                || (source.unique.unwrap_or(true)
+                    && sources.iter().any(|(_, existing, _)| existing == &source))
+            {
+                continue;
+            }
+            let DeviceInfo::Udev(udev) = device;
+            let driver = get_hidraw_driver_type(&config, udev);
+            if device.kind() == "hidraw" && driver.is_none() {
+                continue;
+            }
+            sources.push((device.clone(), source, driver));
+        }
+
+        let persist = config.options.as_ref().and_then(|options| options.persist);
+        if sources.is_empty() && !config.source_devices.is_empty() && !persist.unwrap_or(false) {
+            return Err("No unused source devices match the composite device configuration".into());
+        }
+
+        self.create_composite_device_from_config(config, sources)
+            .await
+    }
+
+    /// Construct and start the same composite used for automatic source discovery.
+    async fn create_composite_device_from_config(
+        &mut self,
+        config: CompositeDeviceConfig,
+        sources: Vec<(DeviceInfo, SourceDevice, Option<hidraw::DriverType>)>,
+    ) -> Result<String, Box<dyn Error>> {
+        let mut target_types = Vec::new();
+        for kind in config.target_devices.iter().flatten() {
+            let Ok(target) = TargetDeviceTypeId::try_from(kind.as_str()) else {
+                return Err(format!("Invalid target device ID: {kind}").into());
+            };
+            target_types.push(target);
+        }
+        let capability_map = config
+            .capability_map_id
+            .as_ref()
+            .and_then(|id| load_capability_mappings().remove(id));
+        let mut device = CompositeDevice::new(
+            self.dbus.connection().clone(),
+            self.tx.clone(),
+            config.clone(),
+            self.next_composite_dbus_path()?,
+            capability_map,
+        )?;
+
+        let dbus_target = self.create_target_device("dbus", None).await?;
+        let dbus = DBusInterfaceManager::new(self.dbus.connection().clone(), device.dbus_path())?;
+        let mut hidden = Vec::new();
+        let mut source_configs = Vec::with_capacity(sources.len());
+        for (source, source_config, driver) in sources {
+            let id = source.get_id();
+            let path = source.path();
+            if hide_source_device(&config, &source).await {
+                hidden.push(path);
+            }
+            if let Err(e) = device.add_source_device(source, driver) {
+                drop(device);
+                for path in hidden {
+                    if let Err(e) = unhide_device(path.clone()).await {
+                        log::warn!("Failed to restore source device '{path}': {e}");
+                    }
+                }
+                return Err(e);
+            }
+            source_configs.push((source_config, id));
+        }
+
+        self.start_composite_device(
+            device,
+            config,
+            target_types,
+            source_configs,
+            dbus_target,
+            dbus,
+        )
+        .await
     }
 
     /// Create target input device to emulate based on the given device type.
@@ -1035,92 +1111,77 @@ impl Manager {
         &mut self,
         mut device: CompositeDevice,
         config: CompositeDeviceConfig,
-        target_types: Option<Vec<String>>,
-        source_device: SourceDevice,
-    ) -> Result<(), Box<dyn Error>> {
-        // Keep track of the source devices that this composite device is
-        // using.
-        let source_device_ids = device.get_source_devices_used();
+        target_types: Vec<TargetDeviceTypeId>,
+        sources: Vec<(SourceDevice, String)>,
+        dbus_target: (String, TargetDevice),
+        mut dbus: DBusInterfaceManager,
+    ) -> Result<String, Box<dyn Error>> {
         let composite_path = String::from(device.dbus_path());
-        log::debug!(
-            "Starting CompositeDevice at {composite_path} with the following sources: {source_device_ids:?}"
-        );
-
-        // Get a handle to the device
         let client = device.client();
-
-        // Keep track of target devices that this composite device is using
-        let mut target_device_paths = Vec::new();
-
-        // Queue target devices based on the configuration
-        let mut target_devices = Vec::new();
-        if let Some(target_devices_config) = target_types {
-            for kind in target_devices_config {
-                let Ok(target_id) = TargetDeviceTypeId::try_from(kind.as_str()) else {
-                    return Err("Invalid target device ID".to_string().into());
-                };
-                target_devices.push(target_id);
-            }
-        }
-        client.set_target_devices(target_devices).await?;
-
-        // Create a DBus target device
-        log::debug!("Creating target devices for {composite_path}");
-        let dbus_device = self.create_target_device("dbus", None).await?;
-        let dbus_devices = self.start_target_devices(vec![dbus_device]).await?;
-        let dbus_paths = dbus_devices.keys();
-        for dbus_path in dbus_paths {
-            target_device_paths.push(dbus_path.clone());
-        }
+        let iface = device.dbus_interface();
+        let dbus_devices = self.start_target_devices(vec![dbus_target]).await?;
         device.set_dbus_devices(dbus_devices);
-        device.listen_on_dbus().await?;
+
+        let (ready, registered) = oneshot::channel();
+        let stopped_path = composite_path.clone();
+        let tx = self.tx.clone();
+        let task_client = client.clone();
+        self.composite_device_tasks.spawn(async move {
+            // ObjectManager reads properties through the composite command loop during registration.
+            let register = async {
+                if let Err(e) = dbus.register_and_wait(iface).await {
+                    let _ = task_client.stop().await;
+                    return Err((ready, e));
+                }
+                let _ = ready.send(Ok(()));
+                Ok(())
+            };
+            let run = async {
+                if let Err(e) = device.run().await {
+                    log::error!("Error running {stopped_path}: {e}");
+                }
+            };
+            let (registration, ()) = tokio::join!(register, run);
+            drop(device);
+            if let Err((ready, e)) = registration {
+                let _ = ready.send(Err(e));
+                return;
+            }
+            if let Err(e) = dbus.unregister_and_wait::<CompositeDeviceInterface>().await {
+                log::warn!("Failed to unregister {stopped_path}: {e}");
+            }
+            if let Err(e) = tx
+                .send(ManagerCommand::CompositeDeviceStopped(stopped_path))
+                .await
+            {
+                log::error!("Failed to notify manager that the composite stopped: {e}");
+            }
+        });
+        registered.await??;
 
         // Add the device to our maps
-        let mut sources = Vec::with_capacity(source_device_ids.len());
-        for id in source_device_ids {
-            let enumeration = live_enumeration_id(&id);
+        for (source_config, id) in &sources {
+            let enumeration = live_enumeration_id(id);
             if !enumeration.is_empty() {
                 self.source_enumeration_ids.insert(id.clone(), enumeration);
             }
             self.source_devices_used
                 .insert(id.clone(), composite_path.clone());
             self.source_devices
-                .insert(id.clone(), source_device.clone());
-            sources.push((source_device.clone(), id));
+                .insert(id.clone(), source_config.clone());
         }
         self.composite_device_sources
             .insert(composite_path.clone(), sources);
         self.composite_devices
-            .insert(composite_path.clone(), client);
+            .insert(composite_path.clone(), client.clone());
         log::trace!("Managed source devices: {:?}", self.source_devices_used);
         self.used_configs.insert(composite_path.clone(), config);
         log::trace!("Used configs: {:?}", self.used_configs);
-        self.composite_device_targets.insert(
-            composite_path.to_string(),
-            HashSet::with_capacity(target_device_paths.len()),
-        );
+        self.composite_device_targets
+            .insert(composite_path.clone(), HashSet::new());
 
-        // Run the device
-        let composite_path = String::from(device.dbus_path());
-        let tx = self.tx.clone();
-        self.composite_device_tasks.spawn(async move {
-            if let Err(e) = device.run().await {
-                log::error!("Error running {composite_path}: {e}");
-            }
-            log::debug!("Composite device stopped running: {composite_path}");
-            if let Err(e) = tx
-                .send(ManagerCommand::CompositeDeviceStopped(
-                    composite_path.clone(),
-                ))
-                .await
-            {
-                log::error!(
-                    "Error sending to composite device {composite_path} the stopped signal: {e}"
-                );
-            }
-        });
-
-        Ok(())
+        client.set_target_devices(target_types).await?;
+        Ok(composite_path)
     }
 
     /// Called when a composite device stops running
@@ -1227,6 +1288,9 @@ impl Manager {
             self.source_enumeration_ids.insert(id.clone(), enumeration);
         }
 
+        self.available_source_devices
+            .insert(id.clone(), device.clone());
+
         // Check all existing composite devices to see if this device is part of
         // their config
         'start: for composite_device in self.composite_devices.keys() {
@@ -1240,13 +1304,7 @@ impl Manager {
                 config.source_devices.len()
             );
 
-            let max_sources = config.maximum_sources.unwrap_or_else(|| {
-                if config.single_source.unwrap_or(false) {
-                    1
-                } else {
-                    0
-                }
-            });
+            let max_sources = max_source_devices(config);
 
             // If the CompositeDevice only allows a maximum number of source devices,
             // check to see if that limit has been reached. If that limit is reached,
@@ -1384,20 +1442,9 @@ impl Manager {
                     log::warn!("No driver for hidraw interface {id}");
                     return Ok(());
                 }
-                hide_source_device(&config, &device).await;
-
-                let dev =
-                    self.create_composite_device_from_config(path, &config, device, driver_type)?;
-
-                // Get the target input devices from the config
-                let target_devices_config = config.target_devices.clone();
-
-                // Create the composite deivce
-                self.start_composite_device(
-                    dev,
-                    config.clone(),
-                    target_devices_config,
-                    source_device.clone(),
+                self.create_composite_device_from_config(
+                    config,
+                    vec![(device, source_device, driver_type)],
                 )
                 .await?;
 
@@ -1419,6 +1466,7 @@ impl Manager {
     ) -> Result<(), Box<dyn Error>> {
         let dev_name = device.name();
         log::debug!("Source device removed: {dev_name}");
+        self.available_source_devices.remove(&id);
         let Some(composite_device_path) = self.source_devices_used.get(&id) else {
             log::debug!("Source device not being managed by a composite device");
             return Ok(());
@@ -2025,5 +2073,160 @@ impl Manager {
                 log::error!("Failed to signal gamepad reordering finished. This is bad: {e:?}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CompositeDeviceConfig, CompositeDeviceInterface, DBusInterfaceManager, Manager,
+        ManagerCommand, ManagerError, BUS_PREFIX,
+    };
+    use crate::dmi::data::DMIData;
+    use procfs::CpuInfo;
+    use std::{collections::HashMap, time::Duration};
+    use tokio::sync::mpsc;
+    use zbus::{
+        connection::{socket::Channel, Builder},
+        fdo::ObjectManager,
+        Guid,
+    };
+
+    async fn test_manager() -> (Manager, Channel) {
+        let (server, peer) = Channel::pair();
+        let conn = Builder::authenticated_socket(server, Guid::generate())
+            .unwrap()
+            .p2p()
+            .build()
+            .await
+            .unwrap();
+        conn.object_server()
+            .at(BUS_PREFIX, ObjectManager)
+            .await
+            .unwrap();
+        let dbus = DBusInterfaceManager::new(conn, format!("{BUS_PREFIX}/Manager")).unwrap();
+        let cpu_info = CpuInfo {
+            fields: HashMap::new(),
+            cpus: Vec::new(),
+        };
+        (
+            Manager::with_system_info(dbus, DMIData::default(), cpu_info),
+            peer,
+        )
+    }
+
+    fn test_config() -> CompositeDeviceConfig {
+        CompositeDeviceConfig::from_yaml(
+            "version: 1
+kind: CompositeDevice
+name: In-memory controller
+matches: []
+source_devices: []
+options: {persist: true}"
+                .to_string(),
+        )
+        .unwrap()
+    }
+
+    async fn request_composite(
+        manager: &mut Manager,
+        config: CompositeDeviceConfig,
+    ) -> Result<String, ManagerError> {
+        let (sender, mut receiver) = mpsc::channel(1);
+        manager
+            .tx
+            .send(ManagerCommand::CreateCompositeDevice { config, sender })
+            .await
+            .unwrap();
+        tokio::select! {
+            response = tokio::time::timeout(Duration::from_secs(5), receiver.recv()) => {
+                response.expect("manager response timed out").unwrap()
+            }
+            result = manager.events_loop() => panic!("manager stopped: {result:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_composite_device_registers_persistent_device() {
+        let (mut manager, _peer) = test_manager().await;
+        let path = request_composite(&mut manager, test_config())
+            .await
+            .unwrap();
+        let second_path = request_composite(&mut manager, test_config())
+            .await
+            .unwrap();
+
+        assert_eq!(path, format!("{BUS_PREFIX}/CompositeDevice0"));
+        assert_eq!(second_path, format!("{BUS_PREFIX}/CompositeDevice1"));
+        assert_eq!(manager.composite_devices.len(), 2);
+        assert!(manager.composite_device_sources[&path].is_empty());
+        assert_eq!(manager.used_configs[&path].name, "In-memory controller");
+
+        let conn = manager.dbus.connection().clone();
+        let server = conn.object_server();
+        assert!(server
+            .interface::<_, CompositeDeviceInterface>(path.as_str())
+            .await
+            .is_ok());
+        manager.composite_devices[&path].stop().await.unwrap();
+        let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let ManagerCommand::CompositeDeviceStopped(stopped) =
+                    manager.rx.recv().await.unwrap()
+                {
+                    break stopped;
+                }
+            }
+        })
+        .await
+        .expect("composite stop timed out");
+        assert_eq!(stopped, path);
+        manager.on_composite_device_stopped(stopped).await.unwrap();
+        assert!(!manager.composite_devices.contains_key(&path));
+        assert!(!manager.used_configs.contains_key(&path));
+        assert!(matches!(
+            server
+                .interface::<_, CompositeDeviceInterface>(path.as_str())
+                .await,
+            Err(zbus::Error::InterfaceNotFound)
+        ));
+
+        let reused_path = request_composite(&mut manager, test_config())
+            .await
+            .unwrap();
+        assert_eq!(reused_path, path);
+    }
+
+    #[tokio::test]
+    async fn create_composite_device_rejects_invalid_target() {
+        let (mut manager, _peer) = test_manager().await;
+        let mut config = test_config();
+        config.target_devices = Some(vec!["invalid-target".into()]);
+
+        let error = request_composite(&mut manager, config).await.unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Invalid target device ID: invalid-target"));
+        assert!(manager.composite_devices.is_empty());
+        assert!(manager.target_devices.is_empty());
+    }
+
+    #[tokio::test]
+    async fn create_composite_device_requires_a_source_for_nonpersistent_config() {
+        let (mut manager, _peer) = test_manager().await;
+        let config = CompositeDeviceConfig::from_yaml(
+            "version: 1
+kind: CompositeDevice
+name: Controller
+matches: []
+source_devices: [{group: gamepad, evdev: {name: Controller}}]"
+                .to_string(),
+        )
+        .unwrap();
+
+        let error = request_composite(&mut manager, config).await.unwrap_err();
+        assert!(error.to_string().contains("No unused source devices match"));
+        assert!(manager.composite_devices.is_empty());
+        assert!(manager.target_devices.is_empty());
     }
 }

@@ -135,6 +135,44 @@ impl DBusInterfaceManager {
         });
     }
 
+    /// Register an interface before returning its path to a caller.
+    pub(crate) async fn register_and_wait<I>(&mut self, iface: I) -> zbus::Result<()>
+    where
+        I: Interface + Unregisterable,
+    {
+        let path = self.dbus_path.as_str();
+        let server = self.dbus.object_server();
+        match server.at(path, iface).await {
+            Ok(true) => (),
+            Ok(false) => {
+                return Err(zbus::Error::Failure(format!(
+                    "Interface {} already registered at {path}",
+                    I::name()
+                )));
+            }
+            Err(e) => {
+                // zbus can fail to emit InterfacesAdded after inserting the interface.
+                let _ = server.remove::<I, _>(path).await;
+                return Err(e);
+            }
+        }
+        self.dbus_ifaces.insert(I::name(), Box::new(&I::unregister));
+        Ok(())
+    }
+
+    /// Remove an interface before its path can be reused.
+    pub(crate) async fn unregister_and_wait<I>(&mut self) -> zbus::Result<()>
+    where
+        I: Interface,
+    {
+        self.dbus_ifaces.remove(&I::name());
+        self.dbus
+            .object_server()
+            .remove::<I, _>(self.dbus_path.as_str())
+            .await?;
+        Ok(())
+    }
+
     /// Returns true if the interface with the given name has been registered.
     pub fn has_interface(&self, iface_name: &InterfaceName<'static>) -> bool {
         self.dbus_ifaces.contains_key(iface_name)
