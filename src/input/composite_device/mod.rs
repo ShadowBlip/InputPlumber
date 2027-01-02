@@ -201,10 +201,8 @@ impl CompositeDevice {
         conn: Connection,
         manager: mpsc::Sender<ManagerCommand>,
         config: CompositeDeviceConfig,
-        device_info: DeviceInfo,
         dbus_path: String,
         capability_map: Option<CapabilityMapConfig>,
-        driver_type: Option<DriverType>,
     ) -> Result<Self, Box<dyn Error>> {
         log::info!("Creating CompositeDevice with config: {}", config.name);
         let (tx, rx) = mpsc::channel(BUFFER_SIZE);
@@ -289,10 +287,6 @@ impl CompositeDevice {
             }
         }
 
-        if let Err(e) = device.add_source_device(device_info, driver_type) {
-            return Err(e.to_string().into());
-        }
-
         Ok(device)
     }
 
@@ -301,15 +295,13 @@ impl CompositeDevice {
         self.dbus.path()
     }
 
-    /// Creates a new instance of the composite device interface on DBus.
-    pub async fn listen_on_dbus(&mut self) -> Result<(), Box<dyn Error>> {
-        let client = self.client();
-        let profile = self.device_profile.clone();
-        let profile_path = self.device_profile_path.clone();
-        let iface = CompositeDeviceInterface::new(client, profile, profile_path);
-        self.dbus.register(iface);
-
-        Ok(())
+    /// Creates a new instance of the composite device interface.
+    pub(crate) fn dbus_interface(&self) -> CompositeDeviceInterface {
+        CompositeDeviceInterface::new(
+            self.client(),
+            self.device_profile.clone(),
+            self.device_profile_path.clone(),
+        )
     }
 
     /// Starts the [CompositeDevice] and listens for events from all source
@@ -695,11 +687,6 @@ impl CompositeDevice {
     /// is running
     pub fn client(&self) -> CompositeDeviceClient {
         self.tx.clone().into()
-    }
-
-    /// Returns an array of all source devices ids being used by this device.
-    pub fn get_source_devices_used(&self) -> Vec<String> {
-        self.source_devices_used.clone()
     }
 
     /// Sets the DBus target devices on the [CompositeDevice].
@@ -1817,7 +1804,7 @@ impl CompositeDevice {
     }
 
     /// Creates and adds a source device using the given [SourceDeviceInfo]
-    fn add_source_device(
+    pub(crate) fn add_source_device(
         &mut self,
         device: DeviceInfo,
         driver_type: Option<DriverType>,
