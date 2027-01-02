@@ -54,6 +54,8 @@ install: build ## Install inputplumber to the given prefix (default: PREFIX=/usr
 		$(PREFIX)/bin/$(NAME)
 	install -D -m 644 rootfs/usr/share/dbus-1/system.d/$(DBUS_NAME).conf \
 		$(PREFIX)/share/dbus-1/system.d/$(DBUS_NAME).conf
+	install -D -m 644 rootfs/usr/share/dbus-1/system-services/$(DBUS_NAME).service \
+		$(PREFIX)/share/dbus-1/system-services/$(DBUS_NAME).service
 	install -D -m 644 -t $(PREFIX)/share/polkit-1/actions/ \
 		rootfs/usr/share/polkit-1/actions/*
 	install -D -m 644 -t $(PREFIX)/share/polkit-1/rules.d/ \
@@ -83,6 +85,7 @@ install: build ## Install inputplumber to the given prefix (default: PREFIX=/usr
 uninstall: ## Uninstall inputplumber
 	rm $(PREFIX)/bin/$(NAME)
 	rm $(PREFIX)/share/dbus-1/system.d/$(DBUS_NAME).conf
+	rm -f $(PREFIX)/share/dbus-1/system-services/$(DBUS_NAME).service
 	rm $(PREFIX)/share/polkit-1/actions/$(DBUS_NAME).policy
 	rm $(PREFIX)/share/polkit-1/rules.d/$(DBUS_NAME).rules
 	rm $(PREFIX)/lib/modules-load.d/inputplumber-hrtimer.conf

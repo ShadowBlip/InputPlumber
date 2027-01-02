@@ -45,6 +45,7 @@ make install PREFIX=%{buildroot}/usr NO_RELOAD=true
 %doc README.md
 %{_bindir}/inputplumber
 %{_datadir}/dbus-1/system.d/org.shadowblip.InputPlumber.conf
+%{_datadir}/dbus-1/system-services/org.shadowblip.InputPlumber.service
 %{_unitdir}/inputplumber.service
 %{_unitdir}/inputplumber-suspend.service
 %{_udevhwdbdir}/*.hwdb
